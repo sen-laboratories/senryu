@@ -2315,7 +2315,7 @@ class LibrarySeparatorItem : public BSeparatorItem {
 // submenus of the relations are built by a thread of their own, and an item of theirs is not ours to delete). The stored pointer is
 // only forgotten when it is one of the items that are deleted.
 static void
-RemoveRelationItems(BMenu* parent, uint32 command, BMenuItem** stored)
+RemoveRelationItems(BMenu* parent, uint32 command, BMenuItem** stored, bool separatorFollows = false)
 {
 	for (int32 index = parent->CountItems() - 1; index >= 0; index--) {
 		BMenuItem* item = parent->ItemAt(index);
@@ -2323,7 +2323,7 @@ RemoveRelationItems(BMenu* parent, uint32 command, BMenuItem** stored)
 			continue;
 
 		// (the separator that was added after the item goes with it, see SetupNewAssociationMenu)
-		if (command == kNewAssociation && index + 1 < parent->CountItems()
+		if ((command == kNewAssociation || separatorFollows) && index + 1 < parent->CountItems()
 				&& dynamic_cast<BSeparatorItem*>(parent->ItemAt(index + 1)) != NULL) {
 			delete parent->RemoveItem(index + 1);
 		}
@@ -2350,7 +2350,9 @@ BContainerWindow::SetupNewRelationMenu(BMenu* parent, const entry_ref* ref)
 	ASSERT(parent != NULL);
 
 	// remove existing relation items from old menu
-	RemoveRelationItems(parent, kNewRelation, &fNewRelationItem);
+	// (the menu of a file has the separator after "New related" of its own, which goes with it: with nothing to relate there is no separator at the top)
+	const bool ownSeparator = parent == fPoseContextMenu;
+	RemoveRelationItems(parent, kNewRelation, &fNewRelationItem, ownSeparator);
 
 	int32 count = PoseView()->CountSelected();
 	if (count == 0) {
@@ -2403,7 +2405,12 @@ BContainerWindow::SetupNewRelationMenu(BMenu* parent, const entry_ref* ref)
 		new OpenRelationsMenu(Shortcuts()->NewRelationLabel(), &message, this,
 		BMessenger(PoseView())) );	// we need to target the PoseView here later
 
-	parent->AddItem(fNewRelationItem, menuIndex);
+	if (ownSeparator) {
+		menuIndex++;		// (before Open itself: there is no separator in front of it)
+		parent->AddItem(fNewRelationItem, menuIndex);
+		parent->AddItem(new BSeparatorItem(), menuIndex + 1);
+	} else
+		parent->AddItem(fNewRelationItem, menuIndex);
 	Shortcuts()->UpdateNewRelationItem(fNewRelationItem);
 }
 
@@ -3068,8 +3075,7 @@ BContainerWindow::ShowContextMenu(BPoint where, const entry_ref* ref)
 void
 BContainerWindow::AddPoseContextMenu(BMenu* menu)
 {
-	// Add New related will be added here dynamically
-	menu->AddSeparatorItem();
+	// "New related" and the separator after it are added here dynamically (SetupNewRelationMenu(); with nothing to relate the menu starts with Open)
 
 	menu->AddItem(Shortcuts()->OpenItem());
 	// "Edit query" and "Open with..." inserted here,
