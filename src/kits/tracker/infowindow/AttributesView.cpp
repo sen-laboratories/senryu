@@ -32,25 +32,29 @@ AttributesView::AttributesView(Model* model)
 	AddChild(fListView);
 	GroupLayout()->SetInsets(-1, -1, -1, -1);
 
+	// every column can be resized by the user: the width that fits the usual content is only where it starts, the limits are generous
+	// (a long value, a long name such as "SEN:REL:x-vnd.sen-labs.relation.source-institution")
+	float em = StringWidth("W");
 	float nameWidth = StringWidth("SYS:PACKAGE_FILE") + 16;
+	float nameMaxWidth = em * 80;
 	float typeMaxWidth = StringWidth(B_TRANSLATE(
 		"Double-precision floating point number")) + 16;
 	float typeWidth = StringWidth(B_TRANSLATE("64-bit unsigned integer")) + 16;
-	float valueMaxWidth = StringWidth("W") * 64 + 16;
+	float valueMaxWidth = em * 256;
 	float valueWidth = StringWidth("(94.00, 95.00) (1920, 1080)") + 16;
 	BStringColumn* nameColumn = new BStringColumn(B_TRANSLATE("Name"),
-		nameWidth, nameWidth, nameWidth, 0);
+		nameWidth, em * 4, nameMaxWidth, 0);
 	BStringColumn* typeColumn = new BStringColumn(B_TRANSLATE("Type"),
-		typeWidth, typeWidth, typeMaxWidth, 0);
+		typeWidth, em * 4, typeMaxWidth, 0);
 	BStringColumn* valueColumn = new BStringColumn(B_TRANSLATE("Value"),
-		valueWidth, valueWidth, valueMaxWidth, 0);
+		valueWidth, em * 4, valueMaxWidth, 0);
 
 	fListView->AddColumn(nameColumn, 0);
 	fListView->AddColumn(valueColumn, 1);
 	fListView->AddColumn(typeColumn, 2);
 
-	SetExplicitMinSize(BSize(typeWidth + valueWidth + nameWidth + 40,
-		B_SIZE_UNSET));
+	// (the window is not made wider than it needs to be by this tab: the columns scroll)
+	SetExplicitMinSize(BSize(em * 24, B_SIZE_UNSET));
 
 	BNode* node = model->Node();
 
@@ -492,13 +496,5 @@ AttributesView::AttributesView(Model* model)
 		fListView->AddRow(row);
 	}
 
-	int32 rows = fListView->CountRows(NULL);
-	if (rows < 5)
-		rows = 5;
-	BRow* first = fListView->RowAt(0, NULL);
-	if (first != NULL) {
-		float height = first->Height() * (rows + 2);
-		SetExplicitMaxSize(BSize(B_SIZE_UNSET, height));
-	}
-
+	// (the list takes the room that the window gives it: the window can be made as tall as the user wants, it is not capped to the rows)
 }

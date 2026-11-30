@@ -129,6 +129,9 @@ BInfoWindow::BInfoWindow(Model* model, int32 group_index,
 	AddChild(fHeaderView);
 	BTabView* tabView = new BTabView("tabs");
 	tabView->SetBorder(B_NO_BORDER);
+	// (the tabs are laid out as cards, whose largest size is the smallest of theirs: the window could not be made larger than the tab that
+	// needs the least room, so that the list of attributes could not be seen without scrolling: the tabs take what the window has)
+	tabView->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
 	AddChild(tabView);
 
 	fGeneralInfoView = new GeneralInfoView(TargetModel());
