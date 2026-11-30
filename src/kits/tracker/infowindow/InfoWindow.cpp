@@ -146,7 +146,13 @@ BInfoWindow::BInfoWindow(Model* model, int32 group_index,
 		permissionsBounds, fModel);
 	tabView->AddTab(fPermissionsView);
 
-	tabView->AddTab(new AttributesView(TargetModel()));
+	AttributesView* attributesView = new AttributesView(TargetModel());
+	tabView->AddTab(attributesView);
+
+	// the window is as tall as the list of attributes needs at most (more room would stay empty), as wide as the user wants
+	float maxHeight = attributesView->MaxSize().height;
+	if (maxHeight < B_SIZE_UNLIMITED)
+		tabView->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, maxHeight + tabView->TabHeight()));
 
 	// (for tests of the layout of a tab, which cannot be clicked in an automated run: the tab that the window starts with)
 	const char* firstTab = getenv("AKITA_INFO_TAB");

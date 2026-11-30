@@ -564,5 +564,13 @@ AttributesView::AttributesView(Model* model)
 		fListView->AddRow(row);
 	}
 
-	// (the list takes the room that the window gives it: the window can be made as tall as the user wants, it is not capped to the rows)
+	// the window is not made taller than the rows need (more room would stay empty); wider it can be, the columns spread
+	int32 rows = fListView->CountRows(NULL);
+	if (rows < 5)
+		rows = 5;
+	BRow* first = fListView->RowAt(0, NULL);
+	if (first != NULL) {
+		float height = first->Height() * (rows + 2);
+		SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, height));
+	}
 }
