@@ -35,12 +35,15 @@
 #include <sen/SenOntoTemporal.h>
 #include <sen/SenIdList.h>
 #include <sen/SenLookup.h>
+#include <sen/SenRelationViews.h>
 #include <sen/Sensei.h>
 
 #include <Alert.h>
 #include <Catalog.h>
 #include <Messenger.h>
 #include <thread>
+#include <string>
+#include <sys/stat.h>
 #include <utility>
 #include <vector>
 
@@ -1471,10 +1474,114 @@ TrackerSenRelations::FolderIconBitmap(const char* relationType, icon_size which)
 }
 
 
-void
-TrackerSenRelations::NewViewId(BString* viewId)
+/** A name for a file or folder that has no `/` and does not start with a dot (that is how Tracker hides it). */
+static void
+SafeViewName(BString* name)
 {
-	viewId->SetTo(sen::id::New().c_str());
+	name->ReplaceAll('/', '_');
+	if (name->IsEmpty() || (*name)[0] == '.')
+		name->Prepend("_");
+}
+
+
+/** The anchor of the views of a file: its SEN:ID, a file that has none by its inode (with the device, the inodes of two volumes are not unique). */
+static BString
+ViewAnchorOf(const entry_ref& source)
+{
+	BString anchor;
+	BNode node(&source);
+	if (node.InitCheck() == B_OK && node.ReadAttrString(sen::attr::kId, &anchor) == B_OK && !anchor.IsEmpty()) {
+		SafeViewName(&anchor);
+		return anchor;
+	}
+	anchor.SetTo("i");
+	struct stat st;
+	if (BEntry(&source).GetStat(&st) == B_OK)
+		anchor << st.st_dev << "_" << st.st_ino;
+	else
+		anchor << source.device << "_" << source.directory << "_" << source.name;
+	SafeViewName(&anchor);
+	return anchor;
+}
+
+
+void
+TrackerSenRelations::ViewId(const entry_ref& source, const char* menuPath, BString* viewId)
+{
+	BString key(menuPath != NULL ? menuPath : "");
+	SafeViewName(&key);
+	viewId->SetTo(ViewAnchorOf(source));
+	*viewId << "/" << key;
+	ClearView(viewId->String());
+}
+
+
+void
+TrackerSenRelations::ViewIdOfSelection(const std::vector<entry_ref>& sources, const char* menuPath, BString* viewId)
+{
+	std::vector<std::string> anchors;
+	for (const entry_ref& source : sources)
+		anchors.push_back(ViewAnchorOf(source).String());
+	std::sort(anchors.begin(), anchors.end());
+
+	// FNV-1a of all the ids: the same files are the same folder
+	uint64 hash = 1469598103934665603ULL;
+	for (const std::string& anchor : anchors) {
+		for (char c : anchor) {
+			hash ^= (uint8) c;
+			hash *= 1099511628211ULL;
+		}
+		hash ^= '/';
+		hash *= 1099511628211ULL;
+	}
+	char text[32];
+	snprintf(text, sizeof(text), "common_%012llx", (unsigned long long) (hash & 0xffffffffffffULL));
+
+	BString key(menuPath != NULL ? menuPath : "");
+	SafeViewName(&key);
+	viewId->SetTo(text);
+	*viewId << "/" << key;
+	ClearView(viewId->String());
+}
+
+
+/** Forget the folders of a tree and delete it, deepest first. */
+static void
+RemoveViewTree(const entry_ref& folder)
+{
+	BDirectory directory(&folder);
+	if (directory.InitCheck() != B_OK)
+		return;
+	node_ref node;
+	if (directory.GetNodeRef(&node) == B_OK)
+		RelationFolders::Instance().Forget(node);
+
+	std::vector<BEntry> entries;
+	BEntry entry;
+	while (directory.GetNextEntry(&entry) == B_OK)
+		entries.push_back(entry);
+	for (BEntry& each : entries) {
+		entry_ref ref;
+		if (each.IsDirectory() && each.GetRef(&ref) == B_OK)
+			RemoveViewTree(ref);
+		each.Remove();
+	}
+}
+
+
+void
+TrackerSenRelations::ClearView(const char* viewId)
+{
+	BPath path;
+	if (find_directory(B_SYSTEM_TEMP_DIRECTORY, &path) != B_OK || path.Append("sen") != B_OK || path.Append(viewId) != B_OK)
+		return;
+	BEntry entry(path.Path());
+	entry_ref ref;
+	if (entry.InitCheck() != B_OK || !entry.Exists() || entry.GetRef(&ref) != B_OK)
+		return;
+	if (entry.IsDirectory())
+		RemoveViewTree(ref);
+	entry.Remove();
 }
 
 
@@ -1646,11 +1753,7 @@ MakeFilesWithQuery(const entry_ref& source, const char* viewId, entry_ref* query
 bool
 TrackerSenRelations::IsInRelationView(const entry_ref* ref)
 {
-	BPath root, path;
-	if (ref == NULL || find_directory(B_SYSTEM_TEMP_DIRECTORY, &root) != B_OK || root.Append("sen") != B_OK || path.SetTo(ref) != B_OK)
-		return false;
-	size_t length = strlen(root.Path());
-	return strncmp(path.Path(), root.Path(), length) == 0 && path.Path()[length] == '/';
+	return ref != NULL && sen::views::IsInRelationViews(*ref);
 }
 
 

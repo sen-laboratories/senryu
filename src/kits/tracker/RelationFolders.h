@@ -74,6 +74,11 @@ public:
 	void		RegisterFolder(const FolderInfo& folder);
 	/** Register the file of a stored relation. Not for dynamic relations: they are read-only. */
 	void		RegisterFile(const node_ref& file, const FileInfo& info);
+	/**
+	 * Forget the folder and the files that stand for relations in it, and stop watching it: before a view is rebuilt or removed (TrackerSenRelations::ClearView()), whose
+	 * placeholders are then deleted without the relations they stand for being removed. Not recursive: call it for each folder of the tree.
+	 */
+	void		Forget(const node_ref& folder);
 	/** Forget everything and stop watching (tests). */
 	void		Clear();
 

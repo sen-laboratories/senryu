@@ -319,6 +319,28 @@ RelationFolders::RegisterFile(const node_ref& file, const FileInfo& info)
 
 
 void
+RelationFolders::Forget(const node_ref& folder)
+{
+	BAutolock lock(fLock);
+	fFolders.erase(folder);
+	for (auto file = fFiles.begin(); file != fFiles.end();) {
+		if (file->second.folder == folder)
+			file = fFiles.erase(file);
+		else
+			++file;
+	}
+	auto watched = fWatched.find(folder);
+	if (watched != fWatched.end()) {
+		if (fWatcher != NULL)
+			watch_node(&folder, B_STOP_WATCHING, BMessenger(fWatcher));
+		fWatched.erase(watched);
+	}
+	fFetchWatchers.erase(folder);
+	fAdopting.erase(folder);
+}
+
+
+void
 RelationFolders::Clear()
 {
 	BAutolock lock(fLock);

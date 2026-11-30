@@ -79,9 +79,13 @@ TTracker::HandleSenMessage(BMessage* message)
 		entry_ref source, folderRef;
 		status_t result = message->FindRef(sen::key::kSourceRef, &source);
 		if (result == B_OK) {
+			// (with a group: only the relations of that group, the ones of the submenu of the same name; the menu path names the view)
+			const char* group = message->GetString(sen::conf::kGroup, NULL);
+			BString menuPath("all");
+			if (group != NULL && group[0] != '\0')
+				menuPath << "/" << group;
 			BString viewId;
-			TrackerSenRelations::NewViewId(&viewId);
-			// (with a group: only the relations of that group, the ones of the submenu of the same name)
+			TrackerSenRelations::ViewId(source, menuPath.String(), &viewId);
 			result = TrackerSenRelations::MaterializeAll(source, viewId.String(), &folderRef, message->GetString(sen::conf::kGroup, NULL));
 		}
 		if (result == B_OK) {
@@ -112,7 +116,7 @@ TTracker::HandleSenMessage(BMessage* message)
 			result = message->FindString(sen::key::kRelationType, &relationType);
 		if (result == B_OK) {
 			BString viewId;
-			TrackerSenRelations::NewViewId(&viewId);
+			TrackerSenRelations::ViewId(source, relationType.String(), &viewId);
 			result = TrackerSenRelations::MaterializeType(source, viewId.String(), relationType.String(), &typeDir);
 		}
 		if (result == B_OK) {
@@ -528,14 +532,15 @@ PrepareCommonRelationFolder(BMessage* message, entry_ref* folderRef)
 		sources.push_back(source);
 
 	BString viewId;
-	TrackerSenRelations::NewViewId(&viewId);
 
 	if (message->what == sen::cmd::kOpenRelationTargetView) {
 		const char* relationType = NULL;
 		if (message->FindString(sen::key::kRelationType, &relationType) != B_OK)
 			return B_BAD_VALUE;
+		TrackerSenRelations::ViewIdOfSelection(sources, relationType, &viewId);
 		return TrackerSenRelations::MaterializeTypeOfSelection(sources, viewId.String(), relationType, folderRef);
 	}
+	TrackerSenRelations::ViewIdOfSelection(sources, "types", &viewId);
 
 	// the folder of all the types: the types that the menu showed, each as a folder of its own in the folder of the view
 	RelationContextRef context = RelationContexts::Find(message);
@@ -733,7 +738,7 @@ TTracker::OpenOntologyAsFolder(const entry_ref* ref)
 	}
 
 	BString viewId;
-	TrackerSenRelations::NewViewId(&viewId);
+	TrackerSenRelations::ViewId(*ref, sen::onto::core::mime::kDependency, &viewId);
 	entry_ref folderRef;
 	status_t result = TrackerSenRelations::MaterializeType(*ref, viewId.String(), sen::onto::core::mime::kDependency, &folderRef);
 	if (result != B_OK) {
@@ -833,10 +838,10 @@ TTracker::PrepareRelationFolder(BMessage *message, entry_ref* relationDirRef)
 
 	BMessage relationConfigs(context->relationConfigs);
 
-	// every view has its own folder (a TSID): the inode of the source is not unique across volumes, and two views
-	// of the same file must not overwrite each other
+	// every view has its own folder, below the SEN:ID of the file (the inode of the source is not unique across volumes): the same view of the same file
+	// is the same folder, it is not made twice
 	BString viewId;
-	TrackerSenRelations::NewViewId(&viewId);
+	TrackerSenRelations::ViewId(srcRef, "types", &viewId);
 
 	// the source is known by its SEN:ID, files without one by their inode
 	BString srcId;
@@ -1050,7 +1055,7 @@ TTracker::PrepareRelationTargetFolder(BMessage *message, entry_ref* relationDirR
 			menuAnswer = &answer;
 		}
 		BString storedViewId;
-		TrackerSenRelations::NewViewId(&storedViewId);
+		TrackerSenRelations::ViewId(srcRef, relationType, &storedViewId);
 		result = TrackerSenRelations::MaterializeType(srcRef, storedViewId.String(), relationType, relationDirRef, menuAnswer);
 		if (result == B_OK) {
 			// the item of a direction ("contains") opens its folder, which is in the folder of the relation
@@ -1073,8 +1078,12 @@ TTracker::PrepareRelationTargetFolder(BMessage *message, entry_ref* relationDirR
 
 	// create top-level relation dir for src relation
 	// TODO: pass in all configs and handle mixed types properly
+	// (a self relation: the view is of the item that was chosen, too, so that two items of one document are two folders)
+	BString viewPath(relationType);
+	if (isSelf && relationConf.GetString(sen::key::kItemId, "")[0] != '\0')
+		viewPath << "/" << relationConf.GetString(sen::key::kItemId, "");
 	BString viewId;
-	TrackerSenRelations::NewViewId(&viewId);
+	TrackerSenRelations::ViewId(srcRef, viewPath.String(), &viewId);
 	result = TrackerSenRelations::CreateRelationDirectory(viewId.String(), srcId.String(), TrackerSenRelations::DisplayNameOf(srcRef).String(), relationType, &relationConf, relationDirRef);
 	if ((result != B_OK)) {
 		PRINT(("could not create relation target folder: %s\n", strerror(result)));

@@ -113,9 +113,9 @@ public:
 						entry_ref* openDirRef);
 	/**
 	 * Create the folder that shows the relations of a type, below a folder of the view: `<temp>/sen/<viewId>/<relation type>`.
-	 * Every view has its own folder (a TSID), so that several views of the same file, or of files of different volumes (whose
+	 * Every view has its own folder (see ViewId()), so that different views of the same file, or of files of different volumes (whose
 	 * inodes are not unique), never share or overwrite one.
-	 * @param viewId   the folder of the view, see NewViewId()
+	 * @param viewId   the folder of the view, see ViewId()
 	 * @param sourceId the SEN:ID of the source of the relations (or its inode, where it has no ID), kept in the folder
 	 * @param sourceName the name of the source file, shown in the title of the folder ("<source> → <relation> relations")
 	 */
@@ -125,14 +125,29 @@ public:
 						entry_ref* relationDirRef);
 	/** The path of the folder of a relation type in a view (named after the relation, see CreateRelationDirectory()): where it is, or will be. */
 	static status_t	RelationDirectoryPath(const char* viewId, const char* relationType, const BMessage* relationConfig, BPath* path);
-	/** A new, unique name for the folder of a view: a TSID. */
-	static void		NewViewId(BString* viewId);
+	/**
+	 * The folder of a view, `<SEN:ID of the source>/<menu path>` below `<temp>/sen`: the SEN:ID is the anchor of everything that is shown of a file (a file without one is
+	 * anchored by its inode on its volume), the menu path that led to the view says which view it is, with `_` for `/` so that it can be read ("all", "all_Places", the
+	 * relation type, with the item of a self relation after it). The same view of the same file is always the same folder: opening it again does not make another one
+	 * (the folders of the views would pile up in the temp folder), but replaces it, see ClearView().
+	 * @param source    the file whose relations the view shows
+	 * @param menuPath  the path of the menu that opened the view, its parts separated by `/`
+	 * @param viewId    receives the folder of the view, relative to `<temp>/sen`. The folder is empty (a view that was there is removed).
+	 */
+	static void		ViewId(const entry_ref& source, const char* menuPath, BString* viewId);
+	/** The same for the view of several files (what they have in common): anchored by a hash of all their ids, so that the same selection is the same folder. */
+	static void		ViewIdOfSelection(const std::vector<entry_ref>& sources, const char* menuPath, BString* viewId);
+	/**
+	 * Remove a view that is there: the placeholders are deleted, but the relations that they stand for stay (RelationFolders forgets the folders first, or the removal of a
+	 * placeholder would remove its relation). A window that shows the old folder closes; the view is made again.
+	 */
+	static void		ClearView(const char* viewId);
 	/**
 	 * Show the stored relations of a type as files: ask the SEN server, make the folder of the type and a file for each
 	 * relation (named after its target, the properties are its attributes). The files are registered with RelationFolders,
 	 * which makes them editable. Dynamic relations are not stored and not handled here.
 	 * @param sourceRef    the file whose relations are shown
-	 * @param viewId       the folder of the view, see NewViewId()
+	 * @param viewId       the folder of the view, see ViewId()
 	 * @param typeDirRef   receives the folder of the type
 	 */
 	/**
