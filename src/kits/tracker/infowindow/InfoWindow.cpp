@@ -148,6 +148,11 @@ BInfoWindow::BInfoWindow(Model* model, int32 group_index,
 
 	tabView->AddTab(new AttributesView(TargetModel()));
 
+	// (for tests of the layout of a tab, which cannot be clicked in an automated run: the tab that the window starts with)
+	const char* firstTab = getenv("AKITA_INFO_TAB");
+	if (firstTab != NULL && atoi(firstTab) > 0 && atoi(firstTab) < tabView->CountTabs())
+		tabView->Select(atoi(firstTab));
+
 	// This window accepts messages before being shown, so let's start the
 	// looper immediately.
 	Run();

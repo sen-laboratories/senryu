@@ -7,6 +7,9 @@
 #include "AttributesView.h"
 
 #include <Catalog.h>
+#include <ScrollBar.h>
+#include <algorithm>
+#include <math.h>
 #include <ColumnListView.h>
 #include <ColumnTypes.h>
 #include <DateTimeFormat.h>
@@ -23,10 +26,76 @@ int kValueColumn = 1;
 int kTypeColumn = 2;
 
 
+namespace {
+
+/**
+ * The list of the attributes: its columns share the width of the list as they did before it was resized. The user can still drag a column to another width (the
+ * new proportions are kept), and a window that is made larger or smaller spreads or squeezes all of them, so that nothing is cut off at the right (the list has no
+ * horizontal scroll bar) and no room stays unused.
+ */
+class AttributesList : public BColumnListView {
+public:
+	AttributesList(const char* name)
+		:
+		BColumnListView(name, 0, B_PLAIN_BORDER, false)
+	{
+	}
+
+	virtual void FrameResized(float width, float height)
+	{
+		BColumnListView::FrameResized(width, height);
+		_SpreadColumns();
+	}
+
+private:
+	void _SpreadColumns()
+	{
+		// the room of the columns: the list without its border and the vertical scroll bar (which is there when there are more rows than fit)
+		const float room = Bounds().Width() - 2 - B_V_SCROLL_BAR_WIDTH - 1;
+		const int32 count = CountColumns();
+		if (count == 0 || room < count * 8)
+			return;
+
+		float current = 0;
+		for (int32 i = 0; i < count; i++)
+			current += ColumnAt(i)->Width();
+		if (current <= 0 || fabs(room - current) < 1)
+			return;
+
+		// scale every column by the same factor; a column that reaches its limit leaves the rest to the others
+		float left = room;
+		float scalable = current;
+		for (int32 i = 0; i < count; i++) {
+			BColumn* column = ColumnAt(i);
+			const float width = column->Width();
+			float wanted = width * left / scalable;
+			wanted = std::max(column->MinWidth(), std::min(column->MaxWidth(), wanted));
+			column->SetWidth(wanted);
+			left -= wanted;
+			scalable -= width;
+			if (scalable <= 0)
+				break;
+		}
+
+		// (a column that changes its width does not redraw the parts of the list that it did not know to be affected: the title and the rows are drawn again)
+		_InvalidateAll(this);
+	}
+
+	static void _InvalidateAll(BView* view)
+	{
+		view->Invalidate();
+		for (int32 i = 0; i < view->CountChildren(); i++)
+			_InvalidateAll(view->ChildAt(i));
+	}
+};
+
+}	// namespace
+
+
 AttributesView::AttributesView(Model* model)
 	:
 	BGroupView(B_VERTICAL, 0),
-	fListView(new BColumnListView("attrs", 0, B_PLAIN_BORDER, false))
+	fListView(new AttributesList("attrs"))
 {
 	SetName(B_TRANSLATE("Attributes"));
 	AddChild(fListView);
@@ -37,8 +106,7 @@ AttributesView::AttributesView(Model* model)
 	float em = StringWidth("W");
 	float nameWidth = StringWidth("SYS:PACKAGE_FILE") + 16;
 	float nameMaxWidth = em * 80;
-	float typeMaxWidth = StringWidth(B_TRANSLATE(
-		"Double-precision floating point number")) + 16;
+	float typeMaxWidth = em * 64;
 	float typeWidth = StringWidth(B_TRANSLATE("64-bit unsigned integer")) + 16;
 	float valueMaxWidth = em * 256;
 	float valueWidth = StringWidth("(94.00, 95.00) (1920, 1080)") + 16;
