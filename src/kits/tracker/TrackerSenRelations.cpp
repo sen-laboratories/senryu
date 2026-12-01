@@ -616,9 +616,20 @@ TrackerSenRelations::RelationDirectoryPath(const char* viewId, const char* relat
 
 	result = relationsDirPath->Append("sen");
 	relationsDirPath->Append(viewId);
-	// the folder is named after the relation (its name is unique among the relations of a file), not after the MIME type, which is the
-	// type of the folder and is not for people to read; in the folder of the supertype, like the MIME types are
-	relationsDirPath->Append(sen::mime::kRelationSupertype);
+
+	// the view of one relation type (the menu path of the view starts with the type, see ViewId): its folder is the folder of the relation, with the targets in it
+	// and nothing between (a folder for the type that holds one folder for the relation would show it twice)
+	{
+		BString typeKey(relationType);
+		typeKey.ReplaceAll('/', '_');
+		const char* slash = strchr(viewId, '/');
+		BString leaf(slash != NULL ? slash + 1 : "");
+		if (leaf == typeKey || leaf.StartsWith(BString(typeKey) << "_"))
+			return result;
+	}
+
+	// else the folder is named after the relation (its name is unique among the relations of a file), not after the MIME type, which is the
+	// type of the folder and is not for people to read; below the folder of the view, with the other relations of it
 	{
 		BString folderName(relationName);
 		folderName.ReplaceAll('/', '\\');
@@ -1703,8 +1714,6 @@ MakeFilesWithQuery(const entry_ref& source, const char* viewId, entry_ref* query
 		result = folder.Append("sen");
 	if (result == B_OK)
 		result = folder.Append(viewId);
-	if (result == B_OK)
-		result = folder.Append(sen::mime::kRelationSupertype);
 	if (result == B_OK)
 		result = create_directory(folder.Path(), 0777);
 	if (result != B_OK)
