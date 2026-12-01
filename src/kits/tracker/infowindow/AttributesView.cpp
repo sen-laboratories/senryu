@@ -566,8 +566,8 @@ AttributesView::AttributesView(Model* model)
 
 	// the window is not made taller than the rows need (more room would stay empty); wider it can be, the columns spread
 	int32 rows = fListView->CountRows(NULL);
-	if (rows < 5)
-		rows = 5;
+	if (rows < 12)
+		rows = 12;		// (a window of a good size even for a file with few attributes)
 	BRow* first = fListView->RowAt(0, NULL);
 	if (first != NULL) {
 		float height = first->Height() * (rows + 2);

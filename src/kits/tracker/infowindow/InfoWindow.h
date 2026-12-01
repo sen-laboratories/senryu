@@ -35,6 +35,7 @@ All rights reserved.
 #define INFO_WINDOW_H
 
 
+#include <Node.h>
 #include <String.h>
 #include <Window.h>
 #include <MessageFilter.h>
@@ -68,6 +69,8 @@ public:
 
 	static void GetSizeString(BString &result, off_t size,
 		int32 fileCount);
+	// the size of a file; one without content (an entity of SEN, whose data are its attributes) shows the size of its attributes in parentheses
+	static void GetFileSizeString(BString &result, off_t size, BNode* node);
 
 protected:
 	virtual void Quit();

@@ -176,8 +176,8 @@ BInfoWindow::~BInfoWindow()
 BRect
 BInfoWindow::InfoWindowRect()
 {
-	// starting size of window
-	return BRect(70, 50, 385, 240);
+	// starting size of window (the list of attributes and the values of the properties need room)
+	return BRect(70, 50, 590, 450);
 }
 
 
@@ -221,7 +221,7 @@ BInfoWindow::Show()
 	// position window appropriately based on index
 	BRect windRect(InfoWindowRect());
 	if ((fIndex + 2) % 2 == 1) {
-		windRect.OffsetBy(320, 0);
+		windRect.OffsetBy(windRect.Width() + 8, 0);
 		fIndex--;
 	}
 
@@ -246,7 +246,8 @@ BInfoWindow::Show()
 			fGeneralInfoView->SetLastSize(TargetModel()->StatBuf()->st_size);
 
 			BString sizeStr;
-			GetSizeString(sizeStr, fGeneralInfoView->LastSize(), 0);
+			BNode node(TargetModel()->EntryRef());
+			GetFileSizeString(sizeStr, fGeneralInfoView->LastSize(), &node);
 			SetSizeString(sizeStr.String());
 		}
 	}
@@ -511,6 +512,33 @@ BInfoWindow::GetSizeString(BString& result, off_t size, int32 fileCount)
 		result << " ";
 		countFormat.Format(result, fileCount);
 	}
+}
+
+
+void
+BInfoWindow::GetFileSizeString(BString& result, off_t size, BNode* node)
+{
+	GetSizeString(result, size, 0);
+	if (size != 0 || node == NULL || node->InitCheck() != B_OK)
+		return;
+
+	// (what the attributes take: the sum of their sizes, as the file system reports them)
+	off_t attributes = 0;
+	char name[B_ATTR_NAME_LENGTH];
+	node->RewindAttrs();
+	while (node->GetNextAttrName(name) == B_OK) {
+		attr_info info;
+		if (node->GetAttrInfo(name, &info) == B_OK)
+			attributes += info.size;
+	}
+	if (attributes <= 0)
+		return;
+
+	char sizeBuffer[128];
+	string_for_size((double)attributes, sizeBuffer, sizeof(sizeBuffer));
+	BString text(B_TRANSLATE("%size in attributes"));
+	text.ReplaceFirst("%size", sizeBuffer);
+	result << " (" << text << ")";
 }
 
 

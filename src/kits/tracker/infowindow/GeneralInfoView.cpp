@@ -458,7 +458,7 @@ GeneralInfoView::ModelChanged(Model* model, BMessage* message)
 				if (!model->IsDirectory()) {
 					fLastSize = model->StatBuf()->st_size;
 					fSizeString = "";
-					BInfoWindow::GetSizeString(fSizeString, fLastSize, 0);
+					BInfoWindow::GetFileSizeString(fSizeString, fLastSize, model->Node());
 				}
 				model->CloseNode();
 			}
@@ -755,12 +755,14 @@ GeneralInfoView::CheckAndSetSize()
 			return;
 		}
 
-		if (fLastSize == statBuf.st_size)
+		// (the attributes of a file without content count, and change without a change of the size)
+		BString sizeString;
+		BInfoWindow::GetFileSizeString(sizeString, statBuf.st_size, fModel->Node());
+		if (fLastSize == statBuf.st_size && fSizeString == sizeString)
 			return;
 
 		fLastSize = statBuf.st_size;
-		fSizeString = "";
-		BInfoWindow::GetSizeString(fSizeString, fLastSize, 0);
+		fSizeString = sizeString;
 	} else
 		return;
 
