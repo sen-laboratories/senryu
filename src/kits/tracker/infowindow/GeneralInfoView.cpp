@@ -37,6 +37,8 @@ All rights reserved.
 
 #include <algorithm>
 
+#include <sen/Sen.h>
+
 #include <Application.h>
 #include <Catalog.h>
 #include <ControlLook.h>
@@ -162,7 +164,9 @@ GeneralInfoView::GeneralInfoView(Model* model)
 	fLinkWindow(NULL),
 	fDescWindow(NULL),
 	fCurrentLinkColorWhich(B_LINK_TEXT_COLOR),
-	fCurrentPathColorWhich(fCurrentLinkColorWhich)
+	fCurrentPathColorWhich(fCurrentLinkColorWhich),
+	fCurrentKindColorWhich(fCurrentLinkColorWhich),
+	fKindToolTip(false)
 {
 	const char* fieldNames[] = {
 		B_TRANSLATE("Description:"),
@@ -192,6 +196,7 @@ GeneralInfoView::GeneralInfoView(Model* model)
 	fFreeBytes = -1;
 	fSizeString = "";
 	fSizeRect.Set(0, 0, 0, 0);
+	fKindRect.Set(-1, -1, -1, -1);
 
 	// Find offset for attributes, might be overiden below if there
 	// is a prefered handle menu displayed
@@ -525,6 +530,9 @@ GeneralInfoView::MouseDown(BPoint where)
 	} else if (fPathRect.Contains(where)) {
 		InvertRect(fPathRect);
 		fTrackingState = path_track;
+	} else if (HasKindLink() && fKindRect.Contains(where)) {
+		InvertRect(fKindRect);
+		fTrackingState = kind_track;
 	} else if (fSizeRect.Contains(where)) {
 		if (fModel->IsDirectory() && !fModel->IsVolume()
 			&& !fModel->IsRoot()) {
@@ -544,8 +552,16 @@ GeneralInfoView::MouseMoved(BPoint where, uint32, const BMessage* dragMessage)
 {
 	fCurrentLinkColorWhich = B_LINK_TEXT_COLOR;
 	fCurrentPathColorWhich = fCurrentLinkColorWhich;
+	fCurrentKindColorWhich = fCurrentLinkColorWhich;
 
 	switch (fTrackingState) {
+		case kind_track:
+			if (fKindRect.Contains(where) != fMouseDown) {
+				fMouseDown = !fMouseDown;
+				InvertRect(fKindRect);
+			}
+			break;
+
 		case link_track:
 			if (fLinkRect.Contains(where) != fMouseDown) {
 				fMouseDown = !fMouseDown;
@@ -585,6 +601,18 @@ GeneralInfoView::MouseMoved(BPoint where, uint32, const BMessage* dragMessage)
 				GetFont(&font);
 				float maxWidth = (Bounds().Width()
 					- (fDivider + sBorderMargin));
+
+				// the kind is a link to its type in FileTypes, and its tooltip is the whole MIME type
+				if (HasKindLink() && fKindRect.Contains(point)) {
+					fCurrentKindColorWhich = B_LINK_HOVER_COLOR;
+					if (!fKindToolTip) {
+						SetToolTip(fModel->MimeType());
+						fKindToolTip = true;
+					}
+				} else if (fKindToolTip) {
+					SetToolTip((const char*)NULL);
+					fKindToolTip = false;
+				}
 
 				if (fPathRect.Contains(point)) {
 					if (fCurrentPathColorWhich != B_LINK_HOVER_COLOR)
@@ -638,6 +666,36 @@ GeneralInfoView::MouseMoved(BPoint where, uint32, const BMessage* dragMessage)
 
 	DelayedInvalidate(16666, fPathRect);
 	DelayedInvalidate(16666, fLinkRect);
+	DelayedInvalidate(16666, fKindRect);
+}
+
+
+bool
+GeneralInfoView::HasKindLink() const
+{
+	const char* type = fModel->MimeType();
+	return type != NULL && type[0] != '\0' && fModel->InitCheck() == B_OK;
+}
+
+
+/** Shows the type of the file in FileTypes: the SEN server decides which one (the FileTypes of SEN if it is installed and wanted, else the one of Haiku). */
+void
+GeneralInfoView::OpenKindInFileTypes()
+{
+	const char* type = fModel->MimeType();
+	if (type == NULL || type[0] == '\0')
+		return;
+
+	BMessenger server(sen::kServerSignature);
+	if (server.IsValid()) {
+		BMessage open(sen::cmd::kUiOpenType);
+		open.AddString(sen::key::kType, type);
+		if (server.SendMessage(&open) == B_OK)
+			return;
+	}
+	// (no server: the FileTypes of Haiku shows the type when it starts, FileTypes -type <MIME type>)
+	const char* arguments[] = { "-type", type };
+	be_roster->Launch("application/x-vnd.Haiku-FileTypes", 2, arguments);
 }
 
 
@@ -687,6 +745,9 @@ GeneralInfoView::MouseUp(BPoint where)
 	} else if (fTrackingState == path_track && fPathRect.Contains(where)) {
 		InvertRect(fPathRect);
 		OpenLinkSource();
+	} else if (fTrackingState == kind_track && fKindRect.Contains(where)) {
+		InvertRect(fKindRect);
+		OpenKindInFileTypes();
 	} else if (fTrackingState == size_track && fSizeRect.Contains(where)) {
 		// Recalculate size
 		Window()->PostMessage(kRecalculateSize);
@@ -895,8 +956,16 @@ GeneralInfoView::Draw(BRect)
 	SetHighColor(labelColor);
 	DrawString(B_TRANSLATE("Kind:"));
 	MovePenTo(BPoint(fDivider + sDrawMargin, lineBase));
-	SetHighColor(attributeColor);
+	// (a link to the type in FileTypes)
+	if (HasKindLink())
+		SetHighUIColor(fCurrentKindColorWhich);
+	else
+		SetHighColor(attributeColor);
 	DrawString(fKindStr.String());
+	fKindRect.top = lineBase - fontMetrics.ascent;
+	fKindRect.bottom = ceilf(lineBase + fontMetrics.descent);
+	fKindRect.left = fDivider + 2;
+	fKindRect.right = ceilf(fKindRect.left + StringWidth(fKindStr.String()) + 3);
 	lineBase += lineHeight;
 
 	// Path

@@ -55,6 +55,7 @@ enum track_state {
 	link_track,
 	path_track,
 	size_track,
+	kind_track,
 };
 
 
@@ -88,6 +89,8 @@ private:
 	void CheckAndSetSize();
 	void OpenLinkSource();
 	void OpenLinkTarget();
+	void OpenKindInFileTypes();
+	bool HasKindLink() const;
 
 	BString fPathStr;
 	BString fLinkToStr;
@@ -105,6 +108,7 @@ private:
 	BRect fLinkRect;
 	BRect fDescRect;
 	BRect fSizeRect;
+	BRect fKindRect;
 	float fDivider;
 
 	BMenuField* fPreferredAppMenu;
@@ -116,6 +120,8 @@ private:
 	BWindow* fDescWindow;
 	color_which fCurrentLinkColorWhich;
 	color_which fCurrentPathColorWhich;
+	color_which fCurrentKindColorWhich;
+	bool fKindToolTip;
 
 	typedef BGroupView _inherited;
 };
