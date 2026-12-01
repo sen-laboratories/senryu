@@ -74,6 +74,7 @@ All rights reserved.
 #include <tuple>
 #include <vector>
 
+#include <sen/SenContexts.h>
 #include <sen/Sen.h>
 #include <sen/SenLibrary.h>
 #include <sen/Sensei.h>
@@ -358,7 +359,14 @@ BPoseView::HandleSenMessage(BMessage* message)
 			break;
 		}
 		case kCopyToLibrary:
-			// (no context: the current one; the submenu of the item names one)
+			// (no context: the current one; the submenu of the item names one. The default context is the generic catch-all, adding to it changes nothing)
+			if (!message->HasString(sen::key::kContext)) {
+				std::vector<std::string> names;
+				std::string current;
+				sen::contexts::List(&names, &current);
+				if (current == sen::config::kContextDefault)
+					break;
+			}
 			result = AddSelectionToLibrary(message->GetString(sen::key::kContext, (const char*)NULL));
 			break;
 

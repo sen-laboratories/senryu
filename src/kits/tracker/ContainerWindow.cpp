@@ -2591,10 +2591,15 @@ BContainerWindow::SetupOpenRelationsMenu(BMenu* parent, const entry_ref* ref)
 	// What is an entity (a person, a book) or stands for one (the events of a calendar) can be added to the Library of a context. It is a group of its own, after the relations: a
 	// separator before it, and one after it unless one follows already. The item adds to the current context; its submenu lists the contexts (the current one in bold) to add
 	// to another one, and only there (the copies in other Libraries stay as they are).
+	std::vector<std::string> names;
+	std::string current;
 	if (anyItem || anyEntity) {
-		std::vector<std::string> names;
-		std::string current;
 		sen::contexts::List(&names, &current);
+		// (the default context is no choice here: it is the generic catch-all, the entities are in its Library anyway, so adding to it would change nothing)
+		names.erase(std::remove(names.begin(), names.end(), std::string(sen::config::kContextDefault)), names.end());
+	}
+	// (without another context there is nothing to add to: the item is there, greyed out)
+	if (anyItem || anyEntity) {
 		BMenu* contexts = new BMenu(B_TRANSLATE("Add to Library"));
 		// (a context that has all the selected entities already is greyed out; the items of a relation, which are not entities yet, are not known to be anywhere)
 		const std::set<std::string> holding = anyItem ? std::set<std::string>() : ContextsHolding(entities, names);
@@ -2609,6 +2614,7 @@ BContainerWindow::SetupOpenRelationsMenu(BMenu* parent, const entry_ref* ref)
 		// (choosing the menu itself adds to the current context, as the menus of Tracker do)
 		BMenuItem* copyItem = new BMenuItem(contexts, new BMessage(kCopyToLibrary));
 		copyItem->SetTarget(PoseView());
+		copyItem->SetEnabled(!names.empty());
 		int32 copyIndex = std::min(menuIndex + 3, parent->CountItems());
 		parent->AddItem(new LibrarySeparatorItem(), copyIndex);
 		parent->AddItem(copyItem, copyIndex + 1);
