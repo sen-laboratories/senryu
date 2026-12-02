@@ -13,6 +13,7 @@
 #include "AttributeListView.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include <Catalog.h>
 #include <ControlLook.h>
@@ -220,7 +221,18 @@ AttributeItem::~AttributeItem()
 void
 AttributeItem::DrawItem(BView* owner, BRect frame, bool drawEverything)
 {
+	// SEN: a searchable attribute (indexed on the volumes, it can be queried)
+	// has its name in bold
+	BFont font;
+	owner->GetFont(&font);
+	if (fSearchable) {
+		BFont bold(font);
+		bold.SetFace(B_BOLD_FACE);
+		owner->SetFont(&bold, B_FONT_FACE);
+	}
 	BStringItem::DrawItem(owner, frame, drawEverything);
+	if (fSearchable)
+		owner->SetFont(&font, B_FONT_FACE);
 
 	BString type;
 	name_for_type(type, fType, fDisplayAs.String());
@@ -316,7 +328,8 @@ AttributeItem::operator!=(const AttributeItem& other) const
 AttributeListView::AttributeListView(const char* name)
 	:
 	BListView(name, B_SINGLE_SELECTION_LIST,
-		B_WILL_DRAW | B_NAVIGABLE | B_FULL_UPDATE_ON_RESIZE | B_FRAME_EVENTS)
+		B_WILL_DRAW | B_NAVIGABLE | B_FULL_UPDATE_ON_RESIZE | B_FRAME_EVENTS),
+	fToolTipIndex(-1)
 {
 }
 
@@ -324,6 +337,24 @@ AttributeListView::AttributeListView(const char* name)
 AttributeListView::~AttributeListView()
 {
 	_DeleteItems();
+}
+
+
+void
+AttributeListView::MouseMoved(BPoint where, uint32 transit,
+	const BMessage* dragMessage)
+{
+	// SEN: the description of the attribute (SEN:description, what the
+	// ontology says of it) is the help of its row; one without has no tip
+	const int32 index = transit == B_EXITED_VIEW || transit == B_OUTSIDE_VIEW
+		? -1 : IndexOf(where);
+	if (index != fToolTipIndex) {
+		fToolTipIndex = index;
+		AttributeItem* item = dynamic_cast<AttributeItem*>(ItemAt(index));
+		SetToolTip(item != NULL && item->Description()[0] != '\0'
+			? item->Description() : (const char*)NULL);
+	}
+	BListView::MouseMoved(where, transit, dragMessage);
 }
 
 
@@ -340,6 +371,10 @@ AttributeListView::_DeleteItems()
 void
 AttributeListView::SetTo(BMimeType* type)
 {
+	// SEN: the rows are those of another type now (the tip is found again)
+	fToolTipIndex = -1;
+	SetToolTip((const char*)NULL);
+
 	AttributeItem selectedItem;
 	if (CurrentSelection(0) >= 0)
 		selectedItem = *(AttributeItem*)ItemAt(CurrentSelection(0));

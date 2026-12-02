@@ -29,3 +29,8 @@ catalogs are found by the signature: until the catalogs exist for the new signat
 | Remove index | |
 | Could not change the index | |
 | OK | (button of the message that the type cannot be indexed; new in this context, "Cancel" exists already) |
+
+## Without new strings
+
+- The list of attributes of a type shows the description of an attribute (`SEN:description`) as the tooltip of its row, and the names of
+  searchable attributes (`SEN:searchable`: indexed on the volumes) in bold.

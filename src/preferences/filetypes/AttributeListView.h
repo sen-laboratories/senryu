@@ -86,9 +86,14 @@ class AttributeListView : public BListView {
 		void SetTo(BMimeType* type);
 
 		virtual void Draw(BRect updateRect);
+		// SEN: the description of the attribute under the mouse is the tooltip
+		virtual void MouseMoved(BPoint where, uint32 transit,
+			const BMessage* dragMessage);
 
 	private:
 		void _DeleteItems();
+
+		int32		fToolTipIndex;
 };
 
 struct type_map {
