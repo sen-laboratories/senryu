@@ -147,6 +147,10 @@ create_attribute_item(BMessage& attributes, int32 index)
 		&& separator[0] != '\0' && separator[1] == '\0'
 		&& is_valid_list_separator(separator[0]))
 		listSeparator = separator[0];
+	// SEN: the help of the attribute
+	const char* description;
+	if (attributes.FindString(kSenDescription, index, &description) != B_OK)
+		description = NULL;
 
 	int32 alignment;
 	if (attributes.FindInt32("attr:alignment", index, &alignment) != B_OK)
@@ -157,7 +161,7 @@ create_attribute_item(BMessage& attributes, int32 index)
 		width = 50;
 
 	return new AttributeItem(name, publicName, type, displayAs, alignment,
-		width, visible, editable, searchable, isList, listSeparator);
+		width, visible, editable, searchable, isList, listSeparator, description);
 }
 
 
@@ -167,7 +171,7 @@ create_attribute_item(BMessage& attributes, int32 index)
 AttributeItem::AttributeItem(const char* name, const char* publicName,
 	type_code type, const char* displayAs, int32 alignment,
 	int32 width, bool visible, bool editable, bool searchable, bool isList,
-	char listSeparator)
+	char listSeparator, const char* description)
 	:
 	BStringItem(publicName),
 	fName(name),
@@ -179,7 +183,8 @@ AttributeItem::AttributeItem(const char* name, const char* publicName,
 	fEditable(editable),
 	fSearchable(searchable),
 	fIsList(isList),
-	fListSeparator(listSeparator)
+	fListSeparator(listSeparator),
+	fDescription(description)
 {
 }
 
@@ -274,6 +279,7 @@ AttributeItem::operator=(const AttributeItem& other)
 	fSearchable = other.Searchable();
 	fIsList = other.IsList();
 	fListSeparator = other.ListSeparator();
+	fDescription = other.Description();
 
 	return *this;
 }
@@ -292,7 +298,8 @@ AttributeItem::operator==(const AttributeItem& other) const
 		&& Editable() == other.Editable()
 		&& Searchable() == other.Searchable()
 		&& IsList() == other.IsList()
-		&& (!IsList() || ListSeparator() == other.ListSeparator());
+		&& (!IsList() || ListSeparator() == other.ListSeparator())
+		&& fDescription == other.fDescription;
 }
 
 
