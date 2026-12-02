@@ -15,6 +15,7 @@
 #include <DateTimeFormat.h>
 #include <FormattingConventions.h>
 #include <fs_attr.h>
+#include <fs_index.h>
 #include <Node.h>
 #include <StringFormat.h>
 
@@ -89,6 +90,50 @@ private:
 	}
 };
 
+
+/** the name of an attribute, and whether the volume of the file has an index for it (the attribute can be searched for: shown in bold, as in FileTypes) */
+class AttributeNameField : public BStringField {
+public:
+	AttributeNameField(const char* name, bool indexed)
+		:
+		BStringField(name),
+		fIndexed(indexed)
+	{
+	}
+
+	bool Indexed() const { return fIndexed; }
+
+private:
+	bool fIndexed;
+};
+
+
+class AttributeNameColumn : public BStringColumn {
+public:
+	AttributeNameColumn(const char* title, float width, float minWidth, float maxWidth)
+		:
+		BStringColumn(title, width, minWidth, maxWidth, 0)
+	{
+	}
+
+	virtual void DrawField(BField* field, BRect rect, BView* parent)
+	{
+		AttributeNameField* name = dynamic_cast<AttributeNameField*>(field);
+		if (name == NULL || !name->Indexed()) {
+			BStringColumn::DrawField(field, rect, parent);
+			return;
+		}
+		// (the name is shortened to the width in the bold font, as it is drawn)
+		BFont font;
+		parent->GetFont(&font);
+		BFont bold(font);
+		bold.SetFace(B_BOLD_FACE);
+		parent->SetFont(&bold, B_FONT_FACE);
+		BStringColumn::DrawField(field, rect, parent);
+		parent->SetFont(&font, B_FONT_FACE);
+	}
+};
+
 }	// namespace
 
 
@@ -110,8 +155,8 @@ AttributesView::AttributesView(Model* model)
 	float typeWidth = StringWidth(B_TRANSLATE("64-bit unsigned integer")) + 16;
 	float valueMaxWidth = em * 256;
 	float valueWidth = StringWidth("(94.00, 95.00) (1920, 1080)") + 16;
-	BStringColumn* nameColumn = new BStringColumn(B_TRANSLATE("Name"),
-		nameWidth, em * 4, nameMaxWidth, 0);
+	BStringColumn* nameColumn = new AttributeNameColumn(B_TRANSLATE("Name"),
+		nameWidth, em * 4, nameMaxWidth);
 	BStringColumn* typeColumn = new BStringColumn(B_TRANSLATE("Type"),
 		typeWidth, em * 4, typeMaxWidth, 0);
 	BStringColumn* valueColumn = new BStringColumn(B_TRANSLATE("Value"),
@@ -142,7 +187,10 @@ AttributesView::AttributesView(Model* model)
 		attr_info info;
 		node->GetAttrInfo(name, &info);
 		BRow* row = new BRow;
-		row->SetField(new BStringField(name), 0);
+		index_info indexInfo;
+		const bool indexed = model->NodeRef() != NULL
+			&& fs_stat_index(model->NodeRef()->device, name, &indexInfo) == 0;
+		row->SetField(new AttributeNameField(name, indexed), 0);
 
 		BString representation;
 		switch(info.type) {
