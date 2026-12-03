@@ -612,13 +612,44 @@ AttributesView::AttributesView(Model* model)
 		fListView->AddRow(row);
 	}
 
-	// the window is not made taller than the rows need (more room would stay empty); wider it can be, the columns spread
-	int32 rows = fListView->CountRows(NULL);
-	if (rows < 12)
-		rows = 12;		// (a window of a good size even for a file with few attributes)
-	BRow* first = fListView->RowAt(0, NULL);
-	if (first != NULL) {
-		float height = first->Height() * (rows + 2);
-		SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, height));
+	// the columns start as wide as what they show (a long value or name within limits: the rest is cut, the column can be dragged wider), and the list
+	// asks for that width: the window opens wide enough to read the attributes
+	BFont plain;
+	fListView->GetFont(&plain);
+	BFont bold(plain);
+	bold.SetFace(B_BOLD_FACE);
+	const float padding = em * 2;
+	float widest[3];
+	BStringColumn* columns[3] = { nameColumn, valueColumn, typeColumn };
+	for (int32 column = 0; column < 3; column++) {
+		BString title;
+		columns[column]->Title(&title);
+		widest[column] = plain.StringWidth(title.String()) + padding;
 	}
+	const float limit[3] = { em * 18, em * 28, em * 12 };
+	const int32 rows = fListView->CountRows(NULL);
+	for (int32 i = 0; i < rows; i++) {
+		BRow* row = fListView->RowAt(i, NULL);
+		for (int32 column = 0; column < 3; column++) {
+			BStringField* field = row != NULL ? dynamic_cast<BStringField*>(row->GetField(column)) : NULL;
+			if (field == NULL)
+				continue;
+			AttributeNameField* attributeName = dynamic_cast<AttributeNameField*>(field);
+			const BFont& font = attributeName != NULL && attributeName->Indexed() ? bold : plain;
+			widest[column] = std::max(widest[column], font.StringWidth(field->String()) + padding);
+		}
+	}
+	nameColumn->SetWidth(std::min(widest[0], limit[0]));
+	valueColumn->SetWidth(std::min(widest[1], limit[1]));
+	typeColumn->SetWidth(std::min(widest[2], limit[2]));
+	const float width = nameColumn->Width() + valueColumn->Width() + typeColumn->Width() + B_V_SCROLL_BAR_WIDTH + 3;
+
+	// the window is not made taller than the rows need (more room would stay empty): the title of the columns, the rows and the border. (The list draws a row as high as
+	// BRow::Height() and a line, its title as the font size times 1.4: ColumnListView.cpp)
+	const float lineHeight = std::max(16.0f, ceilf(plain.Size() * 1.4f));
+	BRow* first = fListView->RowAt(0, NULL);
+	const float rowPitch = (first != NULL ? first->Height() : lineHeight) + 1;
+	const float height = rowPitch * std::max<int32>(rows, 1) + lineHeight + 1 + 4;
+	SetExplicitPreferredSize(BSize(width, height));
+	SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, height));
 }

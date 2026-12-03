@@ -35,6 +35,8 @@ All rights reserved.
 
 #include "InfoWindow.h"
 
+#include <algorithm>
+#include <math.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -233,6 +235,37 @@ BInfoWindow::Show()
 		windRect.OffsetTo(50, 50);
 
 	MoveTo(windRect.LeftTop());
+
+	// as large as the tabs ask for (the attributes as wide as they are written, as tall as there are rows), at least the size that the window starts with when
+	// that is enough, and not larger than most of the screen; not taller than the tabs can use (more room would stay empty below the attributes)
+	if (GetLayout() != NULL) {
+		const BSize preferred = GetLayout()->PreferredSize();
+		const BSize minimum = GetLayout()->MinSize();
+		const BSize maximum = GetLayout()->MaxSize();
+		const BRect screenFrame = screen.Frame();
+		float width = std::max(std::max(windRect.Width(), preferred.width), minimum.width);
+		width = std::min(width, floorf(screenFrame.Width() * 0.8f));
+		float height = std::max(preferred.height, minimum.height);
+		// (the tabs are cards: the layout asks the tab that is shown only; the window is as tall as the tallest tab wants, the list of attributes as well)
+		BTabView* tabs = dynamic_cast<BTabView*>(FindView("tabs"));
+		if (tabs != NULL) {
+			float tallest = 0;
+			for (int32 i = 0; i < tabs->CountTabs(); i++) {
+				BView* tab = tabs->ViewForTab(i);
+				if (tab != NULL)
+					tallest = std::max(tallest, tab->PreferredSize().height);
+			}
+			height = std::max(height, preferred.height - tabs->PreferredSize().height + tallest + tabs->TabHeight() + 4);
+		}
+		height = std::min(std::min(height, maximum.height), floorf(screenFrame.Height() * 0.8f));
+		ResizeTo(width, height);
+		// (a window that would reach past the edge of the screen is moved back on it)
+		BRect frame = Frame();
+		if (frame.right > screenFrame.right)
+			MoveBy(std::max(screenFrame.left + 8 - frame.left, screenFrame.right - 8 - frame.right), 0);
+		if (frame.bottom > screenFrame.bottom)
+			MoveBy(0, std::max(screenFrame.top + 30 - frame.top, screenFrame.bottom - 8 - frame.bottom));
+	}
 
 	// volume case is handled by view
 	if (!TargetModel()->IsVolume() && !TargetModel()->IsRoot()) {
