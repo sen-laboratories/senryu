@@ -93,7 +93,10 @@ All rights reserved.
 #include "PoseView.h"
 #include "QueryContainerWindow.h"
 #include "SelectionWindow.h"
+#include <set>
 #include <sen/Sen.h>
+#include <sen/SenContexts.h>
+#include <sen/SenLookup.h>
 #include <sen/SenTypes.h>
 #include "Shortcuts.h"
 #include "TemplatesMenu.h"
@@ -410,6 +413,9 @@ BContainerWindow::BContainerWindow(LockingList<BWindow>* list, uint32 openFlags,
 	fCopyToItem(NULL),
 	fCreateLinkItem(NULL),
 	fOpenWithItem(NULL),
+	fParkedOpenItem(NULL),
+	fOpenWithRefSet(false),
+	fOpenAnchorValid(false),
 	fOpenRelationsItem(NULL),
 	fOpenSelfRelationsItem(NULL),
 	fNewAssociationItem(NULL),
@@ -576,6 +582,8 @@ BContainerWindow::Quit()
 
 	if (fOpenWithItem != NULL && fOpenWithItem->Menu() == NULL)
 		delete fOpenWithItem;
+	if (fParkedOpenItem != NULL && fParkedOpenItem->Menu() == NULL)
+		delete fParkedOpenItem;
 	if (fEditQueryItem != NULL && fEditQueryItem->Menu() == NULL)
 		delete fEditQueryItem;
 
@@ -700,8 +708,7 @@ BContainerWindow::DetachSubmenus()
 	if (fMountItem != NULL && fMountItem->Menu() != NULL)
 		fMountItem = DetachMountMenu();
 
-	if (fOpenWithItem != NULL && fOpenWithItem->Menu() != NULL)
-		fOpenWithItem->Menu()->RemoveItem(fOpenWithItem);
+	RestoreOpenItem();
 	if (fEditQueryItem != NULL && fEditQueryItem->Menu() != NULL)
 		fEditQueryItem->Menu()->RemoveItem(fEditQueryItem);
 
@@ -2089,13 +2096,12 @@ BContainerWindow::SetupEditQueryItem(BMenu* parent, const entry_ref* ref)
 
 	ASSERT(ref);
 
-	// bail out if "Open" item or index not found
-	BMenuItem* openItem = parent->FindItem(kOpenSelection);
-	int32 openIndex = parent->IndexOf(openItem);
-	if (openItem == NULL || openIndex == B_ERROR)
+	// bail out if "Open" item (or "Open with..." in its place) or index not found
+	const int32 openIndex = OpenItemIndex(parent);
+	if (openIndex == B_ERROR)
 		return;
 
-	// add "Edit query" item between "Open" and "Open with..."
+	// add "Edit query" item after "Open"
 	parent->AddItem(fEditQueryItem, openIndex + 1);
 
 	Shortcuts()->UpdateEditQueryItem(fEditQueryItem);
@@ -2103,13 +2109,58 @@ BContainerWindow::SetupEditQueryItem(BMenu* parent, const entry_ref* ref)
 
 
 void
+BContainerWindow::RestoreOpenItem()
+{
+	if (fOpenWithItem == NULL || fOpenWithItem->Menu() == NULL)
+		return;
+	BMenu* menu = fOpenWithItem->Menu();
+	const int32 index = menu->IndexOf(fOpenWithItem);
+	menu->RemoveItem(fOpenWithItem);
+	// (Open goes back where it was taken out: the menu that has "Open with..." is the one that has its place)
+	if (fParkedOpenItem != NULL) {
+		menu->AddItem(fParkedOpenItem, index);
+		// (it was out of the menu when the items were updated for this selection: its target and whether it is enabled are set now, for Shift released while the menu is open)
+		Shortcuts()->UpdateOpenItem(fParkedOpenItem);
+		fParkedOpenItem = NULL;
+	}
+}
+
+
+void
+BContainerWindow::UpdateOpenWithLive(BMenu* menu)
+{
+	if (menu == NULL || !fOpenAnchorValid || !fOpenWithRefSet)
+		return;
+
+	// "Open with..." is in this menu when Shift was held, "Open" when not: set the menu up again when that is not what the keyboard says now. The item is taken out and put in again in
+	// the same place, so nothing else in the menu moves (BMenu::RemoveItem() looks after the item that is selected).
+	const bool shift = (modifiers() & B_SHIFT_KEY) != 0;
+	const bool shown = fOpenWithItem != NULL && fOpenWithItem->Menu() == menu;
+	if (shift == shown || OpenItemIndex(menu) == B_ERROR)
+		return;
+	SetupOpenWithMenu(menu, &fOpenWithRef);
+}
+
+
+int32
+BContainerWindow::OpenItemIndex(BMenu* parent) const
+{
+	BMenuItem* item = parent->FindItem(kOpenSelection);
+	if (item == NULL && fOpenWithItem != NULL && fOpenWithItem->Menu() == parent)
+		item = fOpenWithItem;
+	return item == NULL ? B_ERROR : parent->IndexOf(item);
+}
+
+
+// "Open" and "Open with..." are one place in the menu: it is "Open", and "Open with..." instead of it while Shift is held when the menu is built (as "Enrich" is
+// "Enrich (Overwrite)"). "Open with..." keeps what it has been: choosing it asks for the application, its submenu lists them.
+void
 BContainerWindow::SetupOpenWithMenu(BMenu* parent, const entry_ref* ref)
 {
 	ASSERT(parent != NULL);
 
-	// start by removing "Open with..." item from old menu
-	if (fOpenWithItem != NULL && fOpenWithItem->Menu() != NULL)
-		fOpenWithItem->Menu()->RemoveItem(fOpenWithItem);
+	// start by taking "Open with..." out of the old menu, and putting "Open" back
+	RestoreOpenItem();
 
 	if (TargetModel()->IsRoot()) {
 		// don't add ourselves if we are root
@@ -2122,8 +2173,16 @@ BContainerWindow::SetupOpenWithMenu(BMenu* parent, const entry_ref* ref)
 
 	ASSERT(ref != NULL);
 
+	// (kept for the live update: Shift pressed while the menu is open)
+	fOpenWithRef = *ref;
+	fOpenWithRefSet = true;
+
 	// bail out if we shouldn't have an "Open with..." menu
 	if (!ShouldHaveOpenWithMenu(ref))
+		return;
+
+	// "Open", unless Shift is held
+	if ((modifiers() & B_SHIFT_KEY) == 0)
 		return;
 
 	// bail out if "Open" item not found
@@ -2154,7 +2213,10 @@ BContainerWindow::SetupOpenWithMenu(BMenu* parent, const entry_ref* ref)
 	fOpenWithItem = Shortcuts()->OpenWithItem(
 		new OpenWithMenu(Shortcuts()->OpenWithLabel(), &message, this, be_app));
 
-	parent->AddItem(fOpenWithItem, openIndex + 1);
+	// in the place of "Open", which waits outside the menu until the next time
+	parent->RemoveItem(openItem);
+	fParkedOpenItem = openItem;
+	parent->AddItem(fOpenWithItem, openIndex);
 	Shortcuts()->UpdateOpenWithItem(fOpenWithItem);
 }
 
@@ -2167,7 +2229,82 @@ HasNoRelations(const entry_ref* ref)
 }
 
 
-// the separators around "Copy to Library" (the one after it is only added if no separator follows anyway): they go with the item
+// The contexts that all of these entities belong to already: the `SEN:META` of an entity lists the contexts that it is associated with (what is made while a context is current is
+// related to it), the folder of a context has its `SEN:ID`. The default context has none (it is every file and never applied): it is never listed, the command finds out.
+static std::set<std::string>
+ContextsHolding(const std::vector<entry_ref>& entities, const std::vector<std::string>& contexts)
+{
+	std::set<std::string> holding;
+	if (entities.empty())
+		return holding;
+
+	BPath folder;
+	if (find_directory(B_USER_SETTINGS_DIRECTORY, &folder) != B_OK || folder.Append("sen") != B_OK
+			|| folder.Append(sen::config::kContextsDir) != B_OK)
+		return holding;
+
+	std::vector<std::set<std::string> > associated;
+	for (const entry_ref& entity : entities) {
+		BNode node(&entity);
+		std::vector<std::string> ids;
+		sen::lookup::TargetIds(node, &ids, sen::attr::kMeta);
+		associated.push_back(std::set<std::string>(ids.begin(), ids.end()));
+	}
+	for (const std::string& name : contexts) {
+		BPath path(folder);
+		BNode node;
+		BString id;
+		if (path.Append(name.c_str()) != B_OK || node.SetTo(path.Path()) != B_OK || node.ReadAttrString(sen::attr::kId, &id) != B_OK || id.IsEmpty())
+			continue;
+		bool all = true;
+		for (const std::set<std::string>& ids : associated) {
+			if (ids.count(id.String()) == 0) {
+				all = false;
+				break;
+			}
+		}
+		if (all)
+			holding.insert(name);
+	}
+	return holding;
+}
+
+
+// a context in the list of "Add to Library": the current one is in bold
+class ContextMenuItem : public BMenuItem {
+public:
+	ContextMenuItem(const char* label, BMessage* message, bool current)
+		:
+		BMenuItem(label, message),
+		fCurrent(current)
+	{
+	}
+
+	virtual void GetContentSize(float* width, float* height)
+	{
+		BMenuItem::GetContentSize(width, height);
+		if (fCurrent && Label() != NULL)
+			*width = std::max(*width, be_bold_font->StringWidth(Label()));
+	}
+
+	virtual void DrawContent()
+	{
+		if (fCurrent && Menu() != NULL) {
+			BFont normal;
+			Menu()->GetFont(&normal);
+			Menu()->SetFont(be_bold_font);
+			BMenuItem::DrawContent();
+			Menu()->SetFont(&normal);
+		} else
+			BMenuItem::DrawContent();
+	}
+
+private:
+	bool	fCurrent;
+};
+
+
+// the separators around "Add to Library" (the one after it is only added if no separator follows anyway): they go with the item
 class LibrarySeparatorItem : public BSeparatorItem {
 };
 
@@ -2179,7 +2316,7 @@ class LibrarySeparatorItem : public BSeparatorItem {
 // submenus of the relations are built by a thread of their own, and an item of theirs is not ours to delete). The stored pointer is
 // only forgotten when it is one of the items that are deleted.
 static void
-RemoveRelationItems(BMenu* parent, uint32 command, BMenuItem** stored)
+RemoveRelationItems(BMenu* parent, uint32 command, BMenuItem** stored, bool separatorFollows = false)
 {
 	for (int32 index = parent->CountItems() - 1; index >= 0; index--) {
 		BMenuItem* item = parent->ItemAt(index);
@@ -2187,11 +2324,11 @@ RemoveRelationItems(BMenu* parent, uint32 command, BMenuItem** stored)
 			continue;
 
 		// (the separator that was added after the item goes with it, see SetupNewAssociationMenu)
-		if (command == kNewAssociation && index + 1 < parent->CountItems()
+		if ((command == kNewAssociation || separatorFollows) && index + 1 < parent->CountItems()
 				&& dynamic_cast<BSeparatorItem*>(parent->ItemAt(index + 1)) != NULL) {
 			delete parent->RemoveItem(index + 1);
 		}
-		// (the separators of "Copy to Library" go with it: the one after it first, so that the index of the one before stays right)
+		// (the separators of "Add to Library" go with it: the one after it first, so that the index of the one before stays right)
 		if (command == kCopyToLibrary && index + 1 < parent->CountItems()
 				&& dynamic_cast<LibrarySeparatorItem*>(parent->ItemAt(index + 1)) != NULL) {
 			delete parent->RemoveItem(index + 1);
@@ -2214,7 +2351,9 @@ BContainerWindow::SetupNewRelationMenu(BMenu* parent, const entry_ref* ref)
 	ASSERT(parent != NULL);
 
 	// remove existing relation items from old menu
-	RemoveRelationItems(parent, kNewRelation, &fNewRelationItem);
+	// (the menu of a file has the separator after "New related" of its own, which goes with it: with nothing to relate there is no separator at the top)
+	const bool ownSeparator = parent == fPoseContextMenu;
+	RemoveRelationItems(parent, kNewRelation, &fNewRelationItem, ownSeparator);
 
 	int32 count = PoseView()->CountSelected();
 	if (count == 0) {
@@ -2238,12 +2377,11 @@ BContainerWindow::SetupNewRelationMenu(BMenu* parent, const entry_ref* ref)
 	if (HasNoRelations(ref))
 		return;
 
-	// bail out if index of "Open" item not found
-	BMenuItem* openItem = parent->FindItem(kOpenSelection);
-	if (openItem == NULL) {
+	// bail out if "Open" item (or "Open with..." in its place) not found
+	const int32 openIndex = OpenItemIndex(parent);
+	if (openIndex == B_ERROR)
 		return;
-	}
-	int32 menuIndex = parent->IndexOf(openItem) - 1;	// insert before Open
+	int32 menuIndex = openIndex - 1;	// insert before Open
 
 	// build a list of all selected files to show relations for: the SEN server answers with what can be created at all of them
 	BMessage message(B_REFS_RECEIVED);
@@ -2268,7 +2406,12 @@ BContainerWindow::SetupNewRelationMenu(BMenu* parent, const entry_ref* ref)
 		new OpenRelationsMenu(Shortcuts()->NewRelationLabel(), &message, this,
 		BMessenger(PoseView())) );	// we need to target the PoseView here later
 
-	parent->AddItem(fNewRelationItem, menuIndex);
+	if (ownSeparator) {
+		menuIndex++;		// (before Open itself: there is no separator in front of it)
+		parent->AddItem(fNewRelationItem, menuIndex);
+		parent->AddItem(new BSeparatorItem(), menuIndex + 1);
+	} else
+		parent->AddItem(fNewRelationItem, menuIndex);
 	Shortcuts()->UpdateNewRelationItem(fNewRelationItem);
 }
 
@@ -2364,8 +2507,10 @@ BContainerWindow::SetupOpenRelationsMenu(BMenu* parent, const entry_ref* ref)
 	if (HasNoRelations(ref))
 		return;
 
-	// bail out if index of "Open With" item not found
-	int32 menuIndex = parent->IndexOf(fOpenWithItem);
+	// bail out if there is no "Open" item to follow (a menu that has none of "Open" and "Open with...")
+	if (!fOpenAnchorValid)
+		return;
+	int32 menuIndex = OpenItemIndex(parent);
 	if (menuIndex == B_ERROR)
 		return;
 
@@ -2373,6 +2518,8 @@ BContainerWindow::SetupOpenRelationsMenu(BMenu* parent, const entry_ref* ref)
 	BMessage message(B_REFS_RECEIVED);
 
 	bool anyItem = false;
+	bool anyEntity = false;
+	std::vector<entry_ref> entities;		// (what is selected and is an entity: the contexts that have them all are greyed out in "Add to Library")
 	for (int32 index = 0; index < count; index++) {
 		BPose* pose = PoseView()->SelectionList()->ItemAt(index);
 		// a file in a view of relations stands for its relation: it is about the target. The item of a relation whose items are entities (an event of a calendar) is
@@ -2383,6 +2530,11 @@ BContainerWindow::SetupOpenRelationsMenu(BMenu* parent, const entry_ref* ref)
 		} else {
 			entry_ref relatedRef = TrackerSenRelations::RelationTargetOrSelf(pose->TargetModel()->EntryRef());
 			message.AddRef("refs", &relatedRef);
+			// (a person, a book, ...: can be added to a Library, also from the view of a relation that lists it)
+			if (TrackerSenRelations::IsEntityFile(relatedRef)) {
+				anyEntity = true;
+				entities.push_back(relatedRef);
+			}
 		}
 	}
 	if (anyItem)
@@ -2437,11 +2589,33 @@ BContainerWindow::SetupOpenRelationsMenu(BMenu* parent, const entry_ref* ref)
 		Shortcuts()->UpdateOpenSelfRelationsItem(fOpenSelfRelationsItem);
 	}
 
-	// the items of a relation whose items are entities (the events of a calendar) are kept as the entities: a copy of the file would copy the relation
-	if (anyItem) {
-		// it is a group of its own, after the relations: a separator before it, and one after it unless one follows already
-		BMenuItem* copyItem = new BMenuItem(B_TRANSLATE("Copy to Library"), new BMessage(kCopyToLibrary));
+	// What is an entity (a person, a book) or stands for one (the events of a calendar) can be added to the Library of a context. It is a group of its own, after the relations: a
+	// separator before it, and one after it unless one follows already. The item adds to the current context; its submenu lists the contexts (the current one in bold) to add
+	// to another one, and only there (the copies in other Libraries stay as they are).
+	std::vector<std::string> names;
+	std::string current;
+	if (anyItem || anyEntity) {
+		sen::contexts::List(&names, &current);
+		// (the default context is no choice here: it is the generic catch-all, the entities are in its Library anyway, so adding to it would change nothing)
+		names.erase(std::remove(names.begin(), names.end(), std::string(sen::config::kContextDefault)), names.end());
+	}
+	// (without another context there is nothing to add to: the item is there, greyed out)
+	if (anyItem || anyEntity) {
+		BMenu* contexts = new BMenu(B_TRANSLATE("Add to Library"));
+		// (a context that has all the selected entities already is greyed out; the items of a relation, which are not entities yet, are not known to be anywhere)
+		const std::set<std::string> holding = anyItem ? std::set<std::string>() : ContextsHolding(entities, names);
+		for (const std::string& name : names) {
+			BMessage* add = new BMessage(kCopyToLibrary);
+			add->AddString(sen::key::kContext, name.c_str());
+			BMenuItem* contextItem = new ContextMenuItem(name.c_str(), add, name == current);
+			contextItem->SetTarget(PoseView());
+			contextItem->SetEnabled(holding.count(name) == 0);
+			contexts->AddItem(contextItem);
+		}
+		// (choosing the menu itself adds to the current context, as the menus of Tracker do)
+		BMenuItem* copyItem = new BMenuItem(contexts, new BMessage(kCopyToLibrary));
 		copyItem->SetTarget(PoseView());
+		copyItem->SetEnabled(!names.empty());
 		int32 copyIndex = std::min(menuIndex + 3, parent->CountItems());
 		parent->AddItem(new LibrarySeparatorItem(), copyIndex);
 		parent->AddItem(copyItem, copyIndex + 1);
@@ -2908,8 +3082,7 @@ BContainerWindow::ShowContextMenu(BPoint where, const entry_ref* ref)
 void
 BContainerWindow::AddPoseContextMenu(BMenu* menu)
 {
-	// Add New related will be added here dynamically
-	menu->AddSeparatorItem();
+	// "New related" and the separator after it are added here dynamically (SetupNewRelationMenu(); with nothing to relate the menu starts with Open)
 
 	menu->AddItem(Shortcuts()->OpenItem());
 	// "Edit query" and "Open with..." inserted here,
@@ -3251,11 +3424,10 @@ BContainerWindow::UpdateFileMenuOrPoseContextMenu(BMenu* menu, MenuContext conte
 	if (ref == NULL)
 		ref = TargetModel()->EntryRef();
 
-	// "Open with..." menu inserted after Open
-	if (ShouldHaveOpenWithMenu(ref)
-		&& (context == kPosePopUpContext || context == kFileMenuContext)) {
+	// "Open with..." in the place of Open while Shift is held
+	fOpenAnchorValid = ShouldHaveOpenWithMenu(ref) && (context == kPosePopUpContext || context == kFileMenuContext);
+	if (fOpenAnchorValid)
 		SetupOpenWithMenu(menu, ref);
-	}
 
 	// "New related..." displayed on top after New / 1st menu, but needs OpenWith as reference
 	SetupNewRelationMenu(menu, ref);

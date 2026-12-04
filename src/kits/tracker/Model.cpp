@@ -778,6 +778,22 @@ Model::CheckAppIconHint() const
 
 
 void
+Model::SetNoThumbnail(bool noThumbnail)
+{
+	if (fNoThumbnail == noThumbnail)
+		return;
+	fNoThumbnail = noThumbnail;
+	// (the icon is looked up again where the thumbnail may have been it, or may be it now; a well-known folder keeps its icon)
+	if (noThumbnail && fIconFrom == kNode) {
+		fIconFrom = kUnknownSource;
+	} else if (!noThumbnail && fThumbnailHidden) {
+		fThumbnailHidden = false;
+		fIconFrom = kUnknownSource;
+	}
+}
+
+
+void
 Model::ResetIconFrom()
 {
 	BModelOpener opener(this);

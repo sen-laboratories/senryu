@@ -13,6 +13,8 @@
 #include <File.h>
 #include <FindDirectory.h>
 #include <MimeType.h>
+#include <algorithm>
+#include <set>
 #include <Messenger.h>
 #include <Node.h>
 #include <NodeInfo.h>
@@ -33,12 +35,16 @@
 #include <sen/SenOntoTemporal.h>
 #include <sen/SenIdList.h>
 #include <sen/SenLookup.h>
+#include <sen/SenRelationViews.h>
 #include <sen/Sensei.h>
 
 #include <Alert.h>
 #include <Catalog.h>
 #include <Messenger.h>
 #include <thread>
+#include <string>
+#include <sys/stat.h>
+#include <utility>
 #include <vector>
 
 #include "Attributes.h"
@@ -90,8 +96,30 @@ WriteBrokenLinkIcon(BNode& relationNode)
 }
 
 
+
+/**
+ * The type that the target of a relation is: what the relation says its items stand for (`SEN:materialiseAs`), else the semantic type that the target has (its META:TYPE), else the
+ * technical type of its file: every relation file says what its target is.
+ */
+static BString
+TypeOfTarget(const BMessage& relationConfig, const entry_ref& target)
+{
+	BString type;
+	if (relationConfig.FindString(sen::conf::kMaterialiseAs, &type) == B_OK && !type.IsEmpty())
+		return type;
+	type.SetTo("");
+	BNode node(&target);
+	if (node.InitCheck() == B_OK && (node.ReadAttrString(sen::attr::kType, &type) != B_OK || type.IsEmpty())) {
+		char fileType[B_MIME_TYPE_LENGTH];
+		if (BNodeInfo(&node).GetType(fileType) == B_OK)
+			type.SetTo(fileType);
+	}
+	return type;
+}
+
+
 static void
-CopyTargetIcon(BNode& relationNode, const entry_ref& target)
+CopyTargetIcon(BNode& relationNode, const entry_ref& target, const BString& targetType)
 {
 	BNode targetNode(&target);
 	if (targetNode.InitCheck() != B_OK)
@@ -107,7 +135,13 @@ CopyTargetIcon(BNode& relationNode, const entry_ref& target)
 	size_t size = 0;
 	type_code type = 0;
 	BNodeInfo info(&targetNode);
-	if (info.GetIcon(&data, &size, &type) != B_OK || type != B_VECTOR_ICON_TYPE) {
+	// The file of a relation stands for its target, which is what its META:TYPE says it is (an event in a text/calendar file): the icon is the one of that type, unless the target has an icon or a
+	// thumbnail of its own (the cover of a book, the picture of a person)
+	attr_info ownIcon;
+	if (!targetType.IsEmpty() && targetNode.GetAttrInfo("BEOS:ICON", &ownIcon) != B_OK && targetNode.GetAttrInfo(kAttrThumbnailCreationTime, &ownIcon) != B_OK
+			&& BMimeType(targetType.String()).GetIcon(&data, &size) == B_OK) {
+		type = B_VECTOR_ICON_TYPE;
+	} else if (info.GetIcon(&data, &size, &type) != B_OK || type != B_VECTOR_ICON_TYPE) {
 		delete[] data;
 		data = NULL;
 		char mimeType[B_MIME_TYPE_LENGTH];
@@ -494,8 +528,19 @@ TrackerSenRelations::WriteTargetRelations(
 		}   // properties loop
 		// (a folder is a nested relation: it keeps the icon that it got above)
 		entry_ref targetRef;
-		if (!hasRelations && properties.FindRef(sen::attr::kRelationTargetRef, &targetRef) == B_OK)
-			CopyTargetIcon(relationNode, targetRef);
+		const bool ofTarget = !hasRelations && properties.FindRef(sen::attr::kRelationTargetRef, &targetRef) == B_OK;
+		// the item of a self relation is a place in the file of the source: that file is its target (see PrepareRelationTargetFolder)
+		const bool inSource = !hasRelations && !ofTarget && relationConf->FindRef(sen::key::kTargetRef, &targetRef) == B_OK;
+		if (ofTarget || inSource) {
+			// The file has the type of the relation (it carries the properties of the relation as attributes), and says what its target is in META:TYPE, for every relation file whether the
+			// relation is a self relation or not: the navigator opens the target as that type, and the icon and the column Type show it
+			BString targetType = TypeOfTarget(*relationConf, targetRef);
+			if (!targetType.IsEmpty())
+				relationNode.WriteAttrString(sen::attr::kType, &targetType);
+			// (the icon of what is in the source file is the one of the relation, but for what it stands for: an event of a calendar)
+			if (ofTarget || relationConf->HasString(sen::conf::kMaterialiseAs))
+				CopyTargetIcon(relationNode, targetRef, targetType);
+		}
 		else if (!hasRelations && properties.GetBool(sen::key::kTargetMissing, false))
 			WriteBrokenLinkIcon(relationNode);
 
@@ -571,9 +616,20 @@ TrackerSenRelations::RelationDirectoryPath(const char* viewId, const char* relat
 
 	result = relationsDirPath->Append("sen");
 	relationsDirPath->Append(viewId);
-	// the folder is named after the relation (its name is unique among the relations of a file), not after the MIME type, which is the
-	// type of the folder and is not for people to read; in the folder of the supertype, like the MIME types are
-	relationsDirPath->Append(sen::mime::kRelationSupertype);
+
+	// the view of one relation type (the menu path of the view starts with the type, see ViewId): its folder is the folder of the relation, with the targets in it
+	// and nothing between (a folder for the type that holds one folder for the relation would show it twice)
+	{
+		BString typeKey(relationType);
+		typeKey.ReplaceAll('/', '_');
+		const char* slash = strchr(viewId, '/');
+		BString leaf(slash != NULL ? slash + 1 : "");
+		if (leaf == typeKey || leaf.StartsWith(BString(typeKey) << "_"))
+			return result;
+	}
+
+	// else the folder is named after the relation (its name is unique among the relations of a file), not after the MIME type, which is the
+	// type of the folder and is not for people to read; below the folder of the view, with the other relations of it
 	{
 		BString folderName(relationName);
 		folderName.ReplaceAll('/', '\\');
@@ -819,6 +875,23 @@ TrackerSenRelations::RelationTargetOrSelf(const entry_ref* ref)
 	if (node.InitCheck() != B_OK || !ReadTargetRef(node, &target))
 		return *ref;
 	return target;
+}
+
+
+bool
+TrackerSenRelations::IsEntityFile(const entry_ref& ref, BString* entityType)
+{
+	BEntry entry(&ref);
+	if (entry.InitCheck() != B_OK || entry.IsDirectory())
+		return false;
+	BNode node(&ref);
+	char type[B_MIME_TYPE_LENGTH];
+	type[0] = '\0';
+	if (node.InitCheck() != B_OK || BNodeInfo(&node).GetType(type) != B_OK || strncmp(type, "entity/", 7) != 0)
+		return false;
+	if (entityType != NULL)
+		*entityType = type;
+	return true;
 }
 
 
@@ -1078,23 +1151,115 @@ TrackerSenRelations::HasNoRelations(const entry_ref* ref)
 }
 
 
+// How many other files list this one as the target of a relation that they keep only with themselves: in `SEN:TO` a one-way relation (the Affiliation of a person with an institution), in `SEN:META`
+// an association (a label, a context, a topic: the file that is referred to is a meta entity). The files are counted once, whatever the query reports. The file that has no `SEN:ID` is the
+// target of nothing.
+static int32
+CountIncomingFrom(const entry_ref& ref, const char* list)
+{
+	BNode node(&ref);
+	BString id;
+	if (node.InitCheck() != B_OK || node.ReadAttrString(sen::attr::kId, &id) != B_OK || id.IsEmpty())
+		return 0;
+
+	BString predicate("(");
+	predicate << sen::idlist::ContainsPredicate(list, id.String()).c_str() << ")";
+	std::set<std::string> files;
+	BVolumeRoster roster;
+	BVolume volume;
+	while (roster.GetNextVolume(&volume) == B_OK) {
+		if (!volume.KnowsQuery() || !volume.KnowsAttr())
+			continue;
+		BQuery query;
+		if (query.SetVolume(&volume) != B_OK || query.SetPredicate(predicate.String()) != B_OK || query.Fetch() != B_OK)
+			continue;
+		entry_ref hit;
+		while (query.GetNextRef(&hit) == B_OK) {
+			if (hit == ref)
+				continue;
+			BString key;
+			key << (int64)hit.device << ":" << (int64)hit.directory << ":" << hit.name;
+			files.insert(key.String());
+		}
+	}
+	return (int32)files.size();
+}
+
+
+bool
+TrackerSenRelations::IsProtectedFolder(const BEntry& entry, BString* reason)
+{
+	BPath path;
+	BPath contexts;
+	if (entry.GetPath(&path) != B_OK || find_directory(B_USER_SETTINGS_DIRECTORY, &contexts) != B_OK || contexts.Append("sen") != B_OK
+			|| contexts.Append(sen::config::kContextsDir) != B_OK)
+		return false;
+
+	BPath defaultContext(contexts);
+	defaultContext.Append(sen::config::kContextDefault);
+	if (strcmp(path.Path(), defaultContext.Path()) == 0) {
+		if (reason != NULL)
+			reason->SetTo("The Default context cannot be deleted, renamed or moved: it stands for every file.");
+		return true;
+	}
+	if (strcmp(path.Path(), contexts.Path()) == 0) {
+		if (reason != NULL)
+			reason->SetTo("This folder holds the contexts, among them the Default context, which cannot be deleted. Delete a context itself, not this folder.");
+		return true;
+	}
+	return false;
+}
+
+
+bool
+TrackerSenRelations::CanDelete(const BObjectList<entry_ref, true>& refs)
+{
+	// the Default context is never deleted: the whole deletion is refused, and the user is told why
+	for (int32 index = 0; index < refs.CountItems(); index++) {
+		const entry_ref* ref = refs.ItemAt(index);
+		BString reason;
+		if (ref != NULL && IsProtectedFolder(BEntry(ref), &reason)) {
+			BAlert* alert = new BAlert("", reason.String(), "OK", NULL, NULL, B_WIDTH_AS_USUAL, B_STOP_ALERT);
+			alert->Go();
+			return false;
+		}
+	}
+	return true;
+}
+
+
 bool
 TrackerSenRelations::ConfirmDeletion(const BObjectList<entry_ref, true>& refs, std::function<void(const entry_ref&)> showRelations)
 {
+	if (!CanDelete(refs))
+		return false;
+
 	std::vector<entry_ref> related;		// the files that have relations to files that are there
-	std::vector<entry_ref> stale;		// those that only have relations to files that are gone
+	std::vector<entry_ref> referenced;	// meta entities (a context, a topic, a label) that other files refer to
+	int32 referencingFiles = 0;			// how many files refer to them
 
 	for (int32 index = 0; index < refs.CountItems(); index++) {
 		const entry_ref* ref = refs.ItemAt(index);
 		if (ref == NULL || HasNoRelations(ref))
 			continue;
 
+		// A file that has a label or a context is deleted right away: the tag is with the file. It is the other way round that asks: a meta entity that files refer to.
+		const int32 tags = CountIncomingFrom(*ref, sen::attr::kMeta);
+		if (tags > 0) {
+			referenced.push_back(*ref);
+			referencingFiles += tags;
+		}
+
 		BNode node(ref);
 		std::vector<std::string> ids;
-		if (node.InitCheck() != B_OK || sen::lookup::TargetIds(node, &ids) != B_OK || ids.empty())
+		const bool outgoing = node.InitCheck() == B_OK && sen::lookup::TargetIds(node, &ids) == B_OK && !ids.empty();
+		// (what other files have to this one and keep only with themselves: the file is the target of relations that its own lists do not show)
+		const bool incoming = CountIncomingFrom(*ref, sen::attr::kTo) > 0;
+		if (!outgoing && !incoming)
 			continue;
 
-		bool anyThere = false;
+		// (relations to files that are gone are no reason to ask: they are removed with the file, without a word)
+		bool anyThere = incoming;		// (the files that point to it are there)
 		for (const std::string& id : ids) {
 			entry_ref target;
 			if (sen::lookup::EntryForId(id, &target) == B_OK) {
@@ -1102,53 +1267,88 @@ TrackerSenRelations::ConfirmDeletion(const BObjectList<entry_ref, true>& refs, s
 				break;
 			}
 		}
-		(anyThere ? related : stale).push_back(*ref);
+		if (anyThere)
+			related.push_back(*ref);
 	}
 
-	if (!related.empty()) {
-		BString message;
+	if (related.empty() && referenced.empty())
+		return true;
+
+	BString message;
+	if (referenced.empty()) {
 		if (related.size() == 1)
 			message << "This file still has relations.\n\nIf you delete it, the relations are removed, too. Do you want to delete it?";
 		else
 			message << "These files still have relations.\n\nIf you delete them, the relations are removed, too. Do you want to delete them?";
-
-		for (;;) {
-			BAlert* alert;
-			if (showRelations) {
-				alert = new BAlert("", message.String(), "Show in Tracker", "Cancel", "Delete", B_WIDTH_AS_USUAL, B_OFFSET_SPACING, B_WARNING_ALERT);
-				alert->SetShortcut(1, B_ESCAPE);
-			} else {
-				alert = new BAlert("", message.String(), "Cancel", "Delete", NULL, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-				alert->SetShortcut(0, B_ESCAPE);
-			}
-			int32 button = alert->Go();
-			if (showRelations && button == 0) {
-				// (the windows are opened by the file manager; the question is asked again)
-				for (size_t i = 0; i < related.size() && i < 5; i++)
-					showRelations(related[i]);
-				continue;
-			}
-			if (button != (showRelations ? 2 : 1))
-				return false;
-			break;
+	} else {
+		// what is said once for everything that is deleted: the relations, and the files that refer to a meta entity
+		bool several = (related.size() + referenced.size()) > 1;
+		if (!related.empty()) {
+			message << (related.size() == 1 ? "This file still has relations. If you delete it, the relations are removed, too." :
+				"These files still have relations. If you delete them, the relations are removed, too.");
+			message << "\n\n";
 		}
+		if (referenced.size() == 1) {
+			BNode node(&referenced[0]);
+			char type[B_MIME_TYPE_LENGTH], description[B_MIME_TYPE_LENGTH];
+			type[0] = description[0] = '\0';
+			BNodeInfo(&node).GetType(type);
+			BMimeType mime(type);
+			mime.GetShortDescription(description);
+			message << "This " << (description[0] != '\0' ? description : "item") << " is referenced by " << referencingFiles
+				<< (referencingFiles == 1 ? " file." : " files.");
+		} else {
+			message << "These " << (int32)referenced.size() << " items are referenced by " << referencingFiles << " files in total.";
+		}
+		message << " Do you really want to delete " << (several ? "them?" : "it?");
 	}
 
-	// the relations go (on both sides); a server that is not there is not waited for
+	const bool offerShow = showRelations && !related.empty();
+	for (;;) {
+		BAlert* alert;
+		if (offerShow) {
+			alert = new BAlert("", message.String(), "Show in Tracker", "Cancel", "Delete", B_WIDTH_AS_USUAL, B_OFFSET_SPACING, B_WARNING_ALERT);
+			alert->SetShortcut(1, B_ESCAPE);
+		} else {
+			alert = new BAlert("", message.String(), "Cancel", "Delete", NULL, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+			alert->SetShortcut(0, B_ESCAPE);
+		}
+		int32 button = alert->Go();
+		if (offerShow && button == 0) {
+			// (the windows are opened by the file manager; the question is asked again)
+			for (size_t i = 0; i < related.size() && i < 5; i++)
+				showRelations(related[i]);
+			continue;
+		}
+		return button == (offerShow ? 2 : 1);
+	}
+}
+
+
+BString
+TrackerSenRelations::SenIdOf(const BEntry& entry)
+{
+	BNode node(&entry);
+	BString id;
+	if (node.InitCheck() != B_OK || node.ReadAttrString(sen::attr::kId, &id) != B_OK)
+		id.SetTo("");
+	return id;
+}
+
+
+void
+TrackerSenRelations::ForgetDeleted(const BString& senId, const entry_ref& ref)
+{
+	if (senId.IsEmpty())
+		return;
 	BMessenger server(sen::kServerSignature);
 	if (!server.IsValid())
-		return true;
-	std::vector<entry_ref> all(stale);
-	all.insert(all.end(), related.begin(), related.end());
-	for (const entry_ref& ref : all) {
-		BMessage remove(sen::cmd::kRelationsRemoveAll);
-		remove.AddRef(sen::key::kSourceRef, &ref);
-		BMessage reply;
-		status_t result = server.SendMessage(&remove, &reply, 5000000, 5000000);
-		if (result != B_OK)
-			ERROR("could not remove the relations of %s: %s\n", ref.name, strerror(result));
-	}
-	return true;
+		return;		// (the references stay behind: Check & Repair of the SEN menu finds and removes them)
+	BMessage forget(sen::cmd::kRelationsRemoveReferences);
+	forget.AddString(sen::attr::kId, senId);
+	forget.AddRef(sen::key::kSourceRef, &ref);
+	// (not waited for: the server does it in its own time, and the file is gone already)
+	server.SendMessage(&forget);
 }
 
 
@@ -1285,10 +1485,166 @@ TrackerSenRelations::FolderIconBitmap(const char* relationType, icon_size which)
 }
 
 
-void
-TrackerSenRelations::NewViewId(BString* viewId)
+/** A name for a file or folder that has no `/` and does not start with a dot (that is how Tracker hides it). */
+static void
+SafeViewName(BString* name)
 {
-	viewId->SetTo(sen::id::New().c_str());
+	name->ReplaceAll('/', '_');
+	if (name->IsEmpty() || (*name)[0] == '.')
+		name->Prepend("_");
+}
+
+
+/** The anchor of the views of a file: its SEN:ID, a file that has none by its inode (with the device, the inodes of two volumes are not unique). */
+static BString
+ViewAnchorOf(const entry_ref& source)
+{
+	BString anchor;
+	BNode node(&source);
+	if (node.InitCheck() == B_OK && node.ReadAttrString(sen::attr::kId, &anchor) == B_OK && !anchor.IsEmpty()) {
+		SafeViewName(&anchor);
+		return anchor;
+	}
+	anchor.SetTo("i");
+	struct stat st;
+	if (BEntry(&source).GetStat(&st) == B_OK)
+		anchor << st.st_dev << "_" << st.st_ino;
+	else
+		anchor << source.device << "_" << source.directory << "_" << source.name;
+	SafeViewName(&anchor);
+	return anchor;
+}
+
+
+void
+TrackerSenRelations::ViewId(const entry_ref& source, const char* menuPath, BString* viewId)
+{
+	BString key(menuPath != NULL ? menuPath : "");
+	SafeViewName(&key);
+	viewId->SetTo(ViewAnchorOf(source));
+	*viewId << "/" << key;
+	ClearView(viewId->String());
+}
+
+
+void
+TrackerSenRelations::ViewIdOfSelection(const std::vector<entry_ref>& sources, const char* menuPath, BString* viewId)
+{
+	std::vector<std::string> anchors;
+	for (const entry_ref& source : sources)
+		anchors.push_back(ViewAnchorOf(source).String());
+	std::sort(anchors.begin(), anchors.end());
+
+	// FNV-1a of all the ids: the same files are the same folder
+	uint64 hash = 1469598103934665603ULL;
+	for (const std::string& anchor : anchors) {
+		for (char c : anchor) {
+			hash ^= (uint8) c;
+			hash *= 1099511628211ULL;
+		}
+		hash ^= '/';
+		hash *= 1099511628211ULL;
+	}
+	char text[32];
+	snprintf(text, sizeof(text), "common_%012llx", (unsigned long long) (hash & 0xffffffffffffULL));
+
+	BString key(menuPath != NULL ? menuPath : "");
+	SafeViewName(&key);
+	viewId->SetTo(text);
+	*viewId << "/" << key;
+	ClearView(viewId->String());
+}
+
+
+/** Forget the folders of a tree and delete it, deepest first. */
+static void
+RemoveViewTree(const entry_ref& folder)
+{
+	BDirectory directory(&folder);
+	if (directory.InitCheck() != B_OK)
+		return;
+	node_ref node;
+	if (directory.GetNodeRef(&node) == B_OK)
+		RelationFolders::Instance().Forget(node);
+
+	std::vector<BEntry> entries;
+	BEntry entry;
+	while (directory.GetNextEntry(&entry) == B_OK)
+		entries.push_back(entry);
+	for (BEntry& each : entries) {
+		entry_ref ref;
+		if (each.IsDirectory() && each.GetRef(&ref) == B_OK)
+			RemoveViewTree(ref);
+		each.Remove();
+	}
+}
+
+
+void
+TrackerSenRelations::ClearView(const char* viewId)
+{
+	BPath path;
+	if (find_directory(B_SYSTEM_TEMP_DIRECTORY, &path) != B_OK || path.Append("sen") != B_OK || path.Append(viewId) != B_OK)
+		return;
+	BEntry entry(path.Path());
+	entry_ref ref;
+	if (entry.InitCheck() != B_OK || !entry.Exists() || entry.GetRef(&ref) != B_OK)
+		return;
+	if (entry.IsDirectory())
+		RemoveViewTree(ref);
+	entry.Remove();
+}
+
+
+bool
+TrackerSenRelations::IsDirectionKind(const BMessage& relationConfig, const char* kind)
+{
+	if (kind == NULL || kind[0] == '\0')
+		return false;
+	BMessage direction;
+	for (const char* name : { sen::conf::kRelation, sen::conf::kInverse }) {
+		if (relationConfig.FindMessage(name, &direction) == B_OK && strcmp(direction.GetString(sen::attr::kRelationLabel, ""), kind) == 0)
+			return true;
+	}
+	return false;
+}
+
+
+void
+TrackerSenRelations::GroupByDirection(const BMessage& relationConfig, BMessage* list)
+{
+	std::vector<std::pair<BString, BMessage>> directions;	// kind, the relations of it
+	BMessage grouped;
+	BMessage item;
+	for (int32 index = 0; list->FindMessage(sen::key::kRelations, index, &item) == B_OK; index++) {
+		BString kind(item.GetString(sen::attr::kRelationKind, ""));
+		if (!IsDirectionKind(relationConfig, kind.String())) {
+			grouped.AddMessage(sen::key::kRelations, &item);
+			continue;
+		}
+		BMessage* children = NULL;
+		for (auto& each : directions) {
+			if (each.first == kind)
+				children = &each.second;
+		}
+		if (children == NULL) {
+			directions.push_back(std::make_pair(kind, BMessage()));
+			children = &directions.back().second;
+		}
+		children->AddMessage(sen::key::kRelations, &item);
+	}
+	if (directions.empty())
+		return;
+
+	for (const auto& each : directions) {
+		BMessage node;
+		node.AddString(sensei::key::kName, each.first);
+		node.AddString(sen::attr::kRelationLabel, each.first);
+		node.AddString(sen::attr::kRelationKind, each.first);
+		node.AddMessage(sen::key::kRelations, &each.second);
+		grouped.AddMessage(sen::key::kRelations, &node);
+	}
+	*list = grouped;
 }
 
 
@@ -1359,8 +1715,6 @@ MakeFilesWithQuery(const entry_ref& source, const char* viewId, entry_ref* query
 	if (result == B_OK)
 		result = folder.Append(viewId);
 	if (result == B_OK)
-		result = folder.Append(sen::mime::kRelationSupertype);
-	if (result == B_OK)
 		result = create_directory(folder.Path(), 0777);
 	if (result != B_OK)
 		return result;
@@ -1408,11 +1762,7 @@ MakeFilesWithQuery(const entry_ref& source, const char* viewId, entry_ref* query
 bool
 TrackerSenRelations::IsInRelationView(const entry_ref* ref)
 {
-	BPath root, path;
-	if (ref == NULL || find_directory(B_SYSTEM_TEMP_DIRECTORY, &root) != B_OK || root.Append("sen") != B_OK || path.SetTo(ref) != B_OK)
-		return false;
-	size_t length = strlen(root.Path());
-	return strncmp(path.Path(), root.Path(), length) == 0 && path.Path()[length] == '/';
+	return ref != NULL && sen::views::IsInRelationViews(*ref);
 }
 
 
@@ -1776,6 +2126,9 @@ TrackerSenRelations::FillTypeFolder(const BMessage& reply, const entry_ref& sour
 
 	BMessage list;
 	RelationsToList(relations, idToRef, idToName, &list);
+	// (the folders of the directions can only be made for a relation that is worked out: what it says is not stored, so nothing is done to a file of it)
+	if (relationConfig.GetBool(sen::conf::kDynamic, false))
+		GroupByDirection(relationConfig, &list);
 
 	BMessage config(relationConfig);
 	config.AddString(sen::key::kSourceId, sourceId);
@@ -1997,7 +2350,8 @@ TrackerSenRelations::MaterializeType(const entry_ref& sourceRef, const char* vie
 	// a self relation (what a document contains), dynamic or not, is a tree that its menu hands over (PrepareRelationTargetFolder, MaterializeSelfRelations). Any other relation is made
 	// into a folder of what the server answers now: if it is dynamic (worked out by a plugin or a query, whether remote or not) its files cannot be changed, and asked again later the
 	// folder is made again.
-	if (relationConfig.GetBool(sen::conf::kSelf, false))
+	// (unless the menu has handed over its answer: a relation of the menu "Open related" is a list of what the server answered, whatever it says about itself: Composition)
+	if (answer == NULL && relationConfig.GetBool(sen::conf::kSelf, false))
 		return B_NOT_SUPPORTED;
 
 	BString sourceId(reply.GetString(sen::key::kSourceId, ""));

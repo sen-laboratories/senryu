@@ -243,6 +243,13 @@ AttributeWindow::AttributeWindow(FileTypesWindow* target, BMimeType& mimeType,
 	}
 	textView->SetMaxBytes(1);
 
+	// SEN: what the attribute is, in a sentence: programs show it as the help of the field (Shoji's tooltips)
+	fDescriptionControl = new BTextControl(B_TRANSLATE_COMMENT("Description:",
+		"What the attribute is, in a sentence: shown as the help of its field."), fAttribute.Description(), NULL);
+	fDescriptionControl->SetModificationMessage(new BMessage(kMsgAttributeUpdated));
+	fDescriptionControl->SetAlignment(B_ALIGN_RIGHT, B_ALIGN_LEFT);
+	fDescriptionControl->SetToolTip(B_TRANSLATE("What the attribute is, in a sentence for the user. Programs show it as the help of the field."));
+
 	fSpecialControl = new BTextControl(B_TRANSLATE("Special:"),
 		display_as_parameter(fAttribute.DisplayAs()), NULL);
 	fSpecialControl->SetModificationMessage(
@@ -314,6 +321,8 @@ AttributeWindow::AttributeWindow(FileTypesWindow* target, BMimeType& mimeType,
 			.Add(fAttributeControl->CreateTextViewLayoutItem(), 1, 1)
 			.Add(typeMenuField->CreateLabelLayoutItem(), 0, 2)
 			.Add(typeMenuField->CreateMenuBarLayoutItem(), 1, 2)
+			.Add(fDescriptionControl->CreateLabelLayoutItem(), 0, 3)
+			.Add(fDescriptionControl->CreateTextViewLayoutItem(), 1, 3)
 			.End()
 		.Add(visibleBox = new BBox(B_FANCY_BORDER,
 			BLayoutBuilder::Grid<>(padding, padding / 2)
@@ -482,7 +491,8 @@ AttributeWindow::_NewItemFromCurrent()
 		fSearchableCheckBox->Value() == B_CONTROL_ON,
 		fListCheckBox->Value() == B_CONTROL_ON,
 		fSeparatorControl->Text() != NULL && fSeparatorControl->Text()[0] != '\0'
-			? fSeparatorControl->Text()[0] : ',');
+			? fSeparatorControl->Text()[0] : ',',
+		fDescriptionControl->Text());
 }
 
 
@@ -644,6 +654,8 @@ AttributeWindow::MessageReceived(BMessage* message)
 					newAttributes.AddBool(kSenIsList, item->IsList());
 					char separator[2] = {item->IsList() ? item->ListSeparator() : '\0', '\0'};
 					newAttributes.AddString(kSenListSeparator, separator);
+					// SEN: the help of the attribute (kept: an edit of one attribute must not lose it for the others)
+					newAttributes.AddString(kSenDescription, item->Description());
 
 					delete item;
 				}

@@ -93,6 +93,7 @@ static const char* kAttributeNames[] = {
 	kSenSearchable,
 	kSenIsList,
 	kSenListSeparator,
+	kSenDescription,
 	"attr:extra",
 	"attr:alignment",
 	"attr:width",

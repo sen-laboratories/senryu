@@ -688,6 +688,13 @@ BTextWidget::StartValueList(BTextView* textView, BPoseView* view, BPose* pose, B
 	if (!ValuesFor(pose, column, &values))
 		return;
 
+	// (a value that stands for what is stored is shown as the value: Bluesky for https://bsky.app)
+	if (::sen::attrvalues::HasStoredForms(values)) {
+		const std::string shown = ::sen::attrvalues::ShownText(values, textView->Text());
+		if (shown != textView->Text())
+			textView->SetText(shown.c_str());
+	}
+
 	fFilterMenu = new ::sen::FilterPopUpMenu(column->AttrName(), new BMessage());
 	fFilterMenu->SetValues(values);
 	// one Enter picks the value and ends the edit as it ends the edit of any text
@@ -794,6 +801,17 @@ BTextWidget::StopEdit(bool saveChanges, BPoint poseLoc, BPoseView* view,
 	CloseDatePicker();
 	delete fFilterMenu;
 	fFilterMenu = NULL;
+
+	// SEN: a value that stands for what is stored (the service of an account is shown as Bluesky) is stored in that form (https://bsky.app)
+	if (saveChanges) {
+		::sen::attrvalues::Values values;
+		if (ValuesFor(pose, column, &values) && ::sen::attrvalues::HasStoredForms(values)) {
+			BString typed(textView->Text());
+			const std::string stored = ::sen::attrvalues::StoredText(values, typed.Trim().String());
+			if (stored != textView->Text())
+				textView->SetText(stored.c_str());
+		}
+	}
 
 	if (saveChanges && fText->CommitEditedText(textView)) {
 		// we have an actual change, re-sort

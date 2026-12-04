@@ -13,6 +13,7 @@
 #include "AttributeListView.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include <Catalog.h>
 #include <ControlLook.h>
@@ -147,6 +148,10 @@ create_attribute_item(BMessage& attributes, int32 index)
 		&& separator[0] != '\0' && separator[1] == '\0'
 		&& is_valid_list_separator(separator[0]))
 		listSeparator = separator[0];
+	// SEN: the help of the attribute
+	const char* description;
+	if (attributes.FindString(kSenDescription, index, &description) != B_OK)
+		description = NULL;
 
 	int32 alignment;
 	if (attributes.FindInt32("attr:alignment", index, &alignment) != B_OK)
@@ -157,7 +162,7 @@ create_attribute_item(BMessage& attributes, int32 index)
 		width = 50;
 
 	return new AttributeItem(name, publicName, type, displayAs, alignment,
-		width, visible, editable, searchable, isList, listSeparator);
+		width, visible, editable, searchable, isList, listSeparator, description);
 }
 
 
@@ -167,7 +172,7 @@ create_attribute_item(BMessage& attributes, int32 index)
 AttributeItem::AttributeItem(const char* name, const char* publicName,
 	type_code type, const char* displayAs, int32 alignment,
 	int32 width, bool visible, bool editable, bool searchable, bool isList,
-	char listSeparator)
+	char listSeparator, const char* description)
 	:
 	BStringItem(publicName),
 	fName(name),
@@ -179,7 +184,8 @@ AttributeItem::AttributeItem(const char* name, const char* publicName,
 	fEditable(editable),
 	fSearchable(searchable),
 	fIsList(isList),
-	fListSeparator(listSeparator)
+	fListSeparator(listSeparator),
+	fDescription(description)
 {
 }
 
@@ -215,7 +221,18 @@ AttributeItem::~AttributeItem()
 void
 AttributeItem::DrawItem(BView* owner, BRect frame, bool drawEverything)
 {
+	// SEN: a searchable attribute (indexed on the volumes, it can be queried)
+	// has its name in bold
+	BFont font;
+	owner->GetFont(&font);
+	if (fSearchable) {
+		BFont bold(font);
+		bold.SetFace(B_BOLD_FACE);
+		owner->SetFont(&bold, B_FONT_FACE);
+	}
 	BStringItem::DrawItem(owner, frame, drawEverything);
+	if (fSearchable)
+		owner->SetFont(&font, B_FONT_FACE);
 
 	BString type;
 	name_for_type(type, fType, fDisplayAs.String());
@@ -274,6 +291,7 @@ AttributeItem::operator=(const AttributeItem& other)
 	fSearchable = other.Searchable();
 	fIsList = other.IsList();
 	fListSeparator = other.ListSeparator();
+	fDescription = other.Description();
 
 	return *this;
 }
@@ -292,7 +310,8 @@ AttributeItem::operator==(const AttributeItem& other) const
 		&& Editable() == other.Editable()
 		&& Searchable() == other.Searchable()
 		&& IsList() == other.IsList()
-		&& (!IsList() || ListSeparator() == other.ListSeparator());
+		&& (!IsList() || ListSeparator() == other.ListSeparator())
+		&& fDescription == other.fDescription;
 }
 
 
@@ -309,7 +328,8 @@ AttributeItem::operator!=(const AttributeItem& other) const
 AttributeListView::AttributeListView(const char* name)
 	:
 	BListView(name, B_SINGLE_SELECTION_LIST,
-		B_WILL_DRAW | B_NAVIGABLE | B_FULL_UPDATE_ON_RESIZE | B_FRAME_EVENTS)
+		B_WILL_DRAW | B_NAVIGABLE | B_FULL_UPDATE_ON_RESIZE | B_FRAME_EVENTS),
+	fToolTipIndex(-1)
 {
 }
 
@@ -317,6 +337,24 @@ AttributeListView::AttributeListView(const char* name)
 AttributeListView::~AttributeListView()
 {
 	_DeleteItems();
+}
+
+
+void
+AttributeListView::MouseMoved(BPoint where, uint32 transit,
+	const BMessage* dragMessage)
+{
+	// SEN: the description of the attribute (SEN:description, what the
+	// ontology says of it) is the help of its row; one without has no tip
+	const int32 index = transit == B_EXITED_VIEW || transit == B_OUTSIDE_VIEW
+		? -1 : IndexOf(where);
+	if (index != fToolTipIndex) {
+		fToolTipIndex = index;
+		AttributeItem* item = dynamic_cast<AttributeItem*>(ItemAt(index));
+		SetToolTip(item != NULL && item->Description()[0] != '\0'
+			? item->Description() : (const char*)NULL);
+	}
+	BListView::MouseMoved(where, transit, dragMessage);
 }
 
 
@@ -333,6 +371,10 @@ AttributeListView::_DeleteItems()
 void
 AttributeListView::SetTo(BMimeType* type)
 {
+	// SEN: the rows are those of another type now (the tip is found again)
+	fToolTipIndex = -1;
+	SetToolTip((const char*)NULL);
+
 	AttributeItem selectedItem;
 	if (CurrentSelection(0) >= 0)
 		selectedItem = *(AttributeItem*)ItemAt(CurrentSelection(0));

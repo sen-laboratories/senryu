@@ -54,6 +54,7 @@ class AttributeWindow : public BWindow {
 		BCheckBox*		fSearchableCheckBox;
 		BCheckBox*		fListCheckBox;
 		BTextControl*	fSeparatorControl;
+		BTextControl*	fDescriptionControl;
 		BTextControl*	fSpecialControl;
 		BTextControl*	fWidthControl;
 		BButton*		fAcceptButton;

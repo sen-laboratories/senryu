@@ -35,6 +35,8 @@ All rights reserved.
 
 #include "InfoWindow.h"
 
+#include <algorithm>
+#include <math.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -129,6 +131,9 @@ BInfoWindow::BInfoWindow(Model* model, int32 group_index,
 	AddChild(fHeaderView);
 	BTabView* tabView = new BTabView("tabs");
 	tabView->SetBorder(B_NO_BORDER);
+	// (the tabs are laid out as cards, whose largest size is the smallest of theirs: the window could not be made larger than the tab that
+	// needs the least room, so that the list of attributes could not be seen without scrolling: the tabs take what the window has)
+	tabView->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
 	AddChild(tabView);
 
 	fGeneralInfoView = new GeneralInfoView(TargetModel());
@@ -143,7 +148,18 @@ BInfoWindow::BInfoWindow(Model* model, int32 group_index,
 		permissionsBounds, fModel);
 	tabView->AddTab(fPermissionsView);
 
-	tabView->AddTab(new AttributesView(TargetModel()));
+	AttributesView* attributesView = new AttributesView(TargetModel());
+	tabView->AddTab(attributesView);
+
+	// the window is as tall as the list of attributes needs at most (more room would stay empty), as wide as the user wants
+	float maxHeight = attributesView->MaxSize().height;
+	if (maxHeight < B_SIZE_UNLIMITED)
+		tabView->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, maxHeight + tabView->TabHeight()));
+
+	// (for tests of the layout of a tab, which cannot be clicked in an automated run: the tab that the window starts with)
+	const char* firstTab = getenv("AKITA_INFO_TAB");
+	if (firstTab != NULL && atoi(firstTab) > 0 && atoi(firstTab) < tabView->CountTabs())
+		tabView->Select(atoi(firstTab));
 
 	// This window accepts messages before being shown, so let's start the
 	// looper immediately.
@@ -162,8 +178,8 @@ BInfoWindow::~BInfoWindow()
 BRect
 BInfoWindow::InfoWindowRect()
 {
-	// starting size of window
-	return BRect(70, 50, 385, 240);
+	// starting size of window (the list of attributes and the values of the properties need room)
+	return BRect(70, 50, 590, 450);
 }
 
 
@@ -207,7 +223,7 @@ BInfoWindow::Show()
 	// position window appropriately based on index
 	BRect windRect(InfoWindowRect());
 	if ((fIndex + 2) % 2 == 1) {
-		windRect.OffsetBy(320, 0);
+		windRect.OffsetBy(windRect.Width() + 8, 0);
 		fIndex--;
 	}
 
@@ -219,6 +235,37 @@ BInfoWindow::Show()
 		windRect.OffsetTo(50, 50);
 
 	MoveTo(windRect.LeftTop());
+
+	// as large as the tabs ask for (the attributes as wide as they are written, as tall as there are rows), at least the size that the window starts with when
+	// that is enough, and not larger than most of the screen; not taller than the tabs can use (more room would stay empty below the attributes)
+	if (GetLayout() != NULL) {
+		const BSize preferred = GetLayout()->PreferredSize();
+		const BSize minimum = GetLayout()->MinSize();
+		const BSize maximum = GetLayout()->MaxSize();
+		const BRect screenFrame = screen.Frame();
+		float width = std::max(std::max(windRect.Width(), preferred.width), minimum.width);
+		width = std::min(width, floorf(screenFrame.Width() * 0.8f));
+		float height = std::max(preferred.height, minimum.height);
+		// (the tabs are cards: the layout asks the tab that is shown only; the window is as tall as the tallest tab wants, the list of attributes as well)
+		BTabView* tabs = dynamic_cast<BTabView*>(FindView("tabs"));
+		if (tabs != NULL) {
+			float tallest = 0;
+			for (int32 i = 0; i < tabs->CountTabs(); i++) {
+				BView* tab = tabs->ViewForTab(i);
+				if (tab != NULL)
+					tallest = std::max(tallest, tab->PreferredSize().height);
+			}
+			height = std::max(height, preferred.height - tabs->PreferredSize().height + tallest + tabs->TabHeight() + 4);
+		}
+		height = std::min(std::min(height, maximum.height), floorf(screenFrame.Height() * 0.8f));
+		ResizeTo(width, height);
+		// (a window that would reach past the edge of the screen is moved back on it)
+		BRect frame = Frame();
+		if (frame.right > screenFrame.right)
+			MoveBy(std::max(screenFrame.left + 8 - frame.left, screenFrame.right - 8 - frame.right), 0);
+		if (frame.bottom > screenFrame.bottom)
+			MoveBy(0, std::max(screenFrame.top + 30 - frame.top, screenFrame.bottom - 8 - frame.bottom));
+	}
 
 	// volume case is handled by view
 	if (!TargetModel()->IsVolume() && !TargetModel()->IsRoot()) {
@@ -232,7 +279,8 @@ BInfoWindow::Show()
 			fGeneralInfoView->SetLastSize(TargetModel()->StatBuf()->st_size);
 
 			BString sizeStr;
-			GetSizeString(sizeStr, fGeneralInfoView->LastSize(), 0);
+			BNode node(TargetModel()->EntryRef());
+			GetFileSizeString(sizeStr, fGeneralInfoView->LastSize(), &node);
 			SetSizeString(sizeStr.String());
 		}
 	}
@@ -497,6 +545,33 @@ BInfoWindow::GetSizeString(BString& result, off_t size, int32 fileCount)
 		result << " ";
 		countFormat.Format(result, fileCount);
 	}
+}
+
+
+void
+BInfoWindow::GetFileSizeString(BString& result, off_t size, BNode* node)
+{
+	GetSizeString(result, size, 0);
+	if (size != 0 || node == NULL || node->InitCheck() != B_OK)
+		return;
+
+	// (what the attributes take: the sum of their sizes, as the file system reports them)
+	off_t attributes = 0;
+	char name[B_ATTR_NAME_LENGTH];
+	node->RewindAttrs();
+	while (node->GetNextAttrName(name) == B_OK) {
+		attr_info info;
+		if (node->GetAttrInfo(name, &info) == B_OK)
+			attributes += info.size;
+	}
+	if (attributes <= 0)
+		return;
+
+	char sizeBuffer[128];
+	string_for_size((double)attributes, sizeBuffer, sizeof(sizeBuffer));
+	BString text(B_TRANSLATE("%size in attributes"));
+	text.ReplaceFirst("%size", sizeBuffer);
+	result << " (" << text << ")";
 }
 
 

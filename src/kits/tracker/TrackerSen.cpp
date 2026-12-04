@@ -7,6 +7,7 @@
 
 #include <AppFileInfo.h>
 #include <Debug.h>
+#include <Directory.h>
 #include <Entry.h>
 #include <File.h>
 #include <FindDirectory.h>
@@ -78,9 +79,13 @@ TTracker::HandleSenMessage(BMessage* message)
 		entry_ref source, folderRef;
 		status_t result = message->FindRef(sen::key::kSourceRef, &source);
 		if (result == B_OK) {
+			// (with a group: only the relations of that group, the ones of the submenu of the same name; the menu path names the view)
+			const char* group = message->GetString(sen::conf::kGroup, NULL);
+			BString menuPath("all");
+			if (group != NULL && group[0] != '\0')
+				menuPath << "/" << group;
 			BString viewId;
-			TrackerSenRelations::NewViewId(&viewId);
-			// (with a group: only the relations of that group, the ones of the submenu of the same name)
+			TrackerSenRelations::ViewId(source, menuPath.String(), &viewId);
 			result = TrackerSenRelations::MaterializeAll(source, viewId.String(), &folderRef, message->GetString(sen::conf::kGroup, NULL));
 		}
 		if (result == B_OK) {
@@ -111,7 +116,7 @@ TTracker::HandleSenMessage(BMessage* message)
 			result = message->FindString(sen::key::kRelationType, &relationType);
 		if (result == B_OK) {
 			BString viewId;
-			TrackerSenRelations::NewViewId(&viewId);
+			TrackerSenRelations::ViewId(source, relationType.String(), &viewId);
 			result = TrackerSenRelations::MaterializeType(source, viewId.String(), relationType.String(), &typeDir);
 		}
 		if (result == B_OK) {
@@ -200,7 +205,8 @@ TTracker::HandleSenMessage(BMessage* message)
 				return true;	// abort
 			}
 
-			bool selfRelation = relationConfig.GetBool(sen::conf::kSelf, false);
+			// (an item of a list of targets that a menu made from the answer of the server is the target itself, whatever the relation says about itself: Composition)
+			bool selfRelation = relationConfig.GetBool(sen::conf::kSelf, false) && !message->GetBool(TrackerSenRelations::kTargetItem, false);
 
 			PRINT(("got relation config for type %s (is %s)\n",
 				relationType.String(), (selfRelation ? "SELF" : "NORMAL") ));
@@ -266,19 +272,36 @@ TTracker::HandleSenMessage(BMessage* message)
 					targetRef = srcRef;
 				}
 
+				// The type of the target: what the relation says its items stand for (SEN:materialiseAs), else the one that the file of the relation carries in META:TYPE (its technical
+				// type is the relation, it carries the properties; its META:TYPE is the type of the target, see WriteTargetRelations), else the target says it itself. It is passed on, so
+				// that the navigator opens the target as that type, not as the format of its file.
+				BString targetType;
+				if (relationConfig.FindString(sen::conf::kMaterialiseAs, &targetType) != B_OK || targetType.IsEmpty()) {
+					targetType.SetTo("");
+					BNode fileOfRelation(&srcRef);
+					char srcType[B_MIME_TYPE_LENGTH];
+					if (fileOfRelation.InitCheck() == B_OK && BNodeInfo(&fileOfRelation).GetType(srcType) == B_OK && strncmp(srcType, "relation/", 9) == 0)
+						fileOfRelation.ReadAttrString(sen::attr::kType, &targetType);
+				}
+				if (!targetType.IsEmpty()) {
+					message->RemoveName(sen::key::kTargetType);
+					message->AddString(sen::key::kTargetType, targetType);
+				}
+
 				// the navigator of the relation type if it has one (not Tracker: that is what opens any file),
-				// else the default app of the file, which should be a SEN relation navigator (for a target that is opened from a menu: the app
-				// of the target)
+				// else the default app of the target, of the type that it is opened as
 				char navigatorSig[B_MIME_TYPE_LENGTH];
 				result = B_ERROR;
 				if (BMimeType(relationType.String()).GetPreferredApp(navigatorSig) == B_OK
 						&& strcasecmp(navigatorSig, kTrackerSignature) != 0) {
 					result = be_roster->FindApp(navigatorSig, &senHandlerRef);
 				}
+				if (result != B_OK && !targetType.IsEmpty() && BMimeType(targetType.String()).IsInstalled())
+					result = be_roster->FindApp(targetType.String(), &senHandlerRef);
 				if (result != B_OK)
-					result = be_roster->FindApp(&srcRef, &senHandlerRef);
+					result = be_roster->FindApp(&targetRef, &senHandlerRef);
 				if (result != B_OK) {
-					PRINT(("failed to find default app for ref %s: %s\n", srcRef.name, strerror(result)));
+					PRINT(("failed to find default app for ref %s: %s\n", targetRef.name, strerror(result)));
 					return true;
 				}
 			}
@@ -509,14 +532,15 @@ PrepareCommonRelationFolder(BMessage* message, entry_ref* folderRef)
 		sources.push_back(source);
 
 	BString viewId;
-	TrackerSenRelations::NewViewId(&viewId);
 
 	if (message->what == sen::cmd::kOpenRelationTargetView) {
 		const char* relationType = NULL;
 		if (message->FindString(sen::key::kRelationType, &relationType) != B_OK)
 			return B_BAD_VALUE;
+		TrackerSenRelations::ViewIdOfSelection(sources, relationType, &viewId);
 		return TrackerSenRelations::MaterializeTypeOfSelection(sources, viewId.String(), relationType, folderRef);
 	}
+	TrackerSenRelations::ViewIdOfSelection(sources, "types", &viewId);
 
 	// the folder of all the types: the types that the menu showed, each as a folder of its own in the folder of the view
 	RelationContextRef context = RelationContexts::Find(message);
@@ -630,7 +654,8 @@ status_t TTracker::CreateNewAssociationEntity(const char* associationEntityType,
 	BMessage msgClassReply;
 	BMessenger senMsgr(sen::kServerSignature);
 
-	result = senMsgr.SendMessage(&msgGetClassEntity, &msgClassReply);
+	// (every call to the server has a timeout: a server that is quitting or stuck must not hold up the thread of this one, which would then not answer the request to quit)
+	result = senMsgr.SendMessage(&msgGetClassEntity, &msgClassReply, 5000000, 5000000);
 	status_t status = msgClassReply.GetInt32(sen::key::kResult, B_OK);
 
 	if (result != B_OK || status != B_OK) {
@@ -713,7 +738,7 @@ TTracker::OpenOntologyAsFolder(const entry_ref* ref)
 	}
 
 	BString viewId;
-	TrackerSenRelations::NewViewId(&viewId);
+	TrackerSenRelations::ViewId(*ref, sen::onto::core::mime::kDependency, &viewId);
 	entry_ref folderRef;
 	status_t result = TrackerSenRelations::MaterializeType(*ref, viewId.String(), sen::onto::core::mime::kDependency, &folderRef);
 	if (result != B_OK) {
@@ -731,7 +756,7 @@ TTracker::OpenOntologyAsFolder(const entry_ref* ref)
 /**
  * A file of an entity type of SEN (its semantic type in META:TYPE, entity/x-vnd.sen-labs.entity.person) opens with the application of that type, also when its file type is another one:
  * a person that was made by the People of Haiku is application/x-person, and People shows its own attributes only, none of those of SEN. Returns false (nothing is done) for any other
- * file, for one that has the same type in both, and for a type that has no application: it is opened as any file then.
+ * file, for one that has the same type in both, for the file of a relation (its navigator opens the target), and for a type that has no application: it is opened as any file then.
  */
 bool
 TTracker::OpenBySemanticType(const entry_ref* ref)
@@ -741,8 +766,8 @@ TTracker::OpenBySemanticType(const entry_ref* ref)
 	if (node.InitCheck() != B_OK || node.ReadAttrString(sen::attr::kType, &semanticType) != B_OK || !semanticType.StartsWith("entity/"))
 		return false;
 	char fileType[B_MIME_TYPE_LENGTH];
-	if (BNodeInfo(&node).GetType(fileType) == B_OK && strcasecmp(fileType, semanticType.String()) == 0)
-		return false;
+	if (BNodeInfo(&node).GetType(fileType) == B_OK && (strcasecmp(fileType, semanticType.String()) == 0 || strncmp(fileType, "relation/", 9) == 0))
+		return false;		// (the file of a relation has the type of its target in META:TYPE, but it is opened by the navigator of the relation, which opens the target)
 
 	// (the application that the roster finds for the type: its preferred one, else one that says it handles the type: the type of an entity has no preferred application, Shoji handles it)
 	BMimeType type(semanticType.String());
@@ -770,7 +795,7 @@ status_t TTracker::PrepareLaunchTarget(
 	queryTargetRefMsg.AddString(sen::attr::kId, targetId);
 
 	BMessage reply;
-	senMessenger.SendMessage(&queryTargetRefMsg, &reply);
+	senMessenger.SendMessage(&queryTargetRefMsg, &reply, 5000000, 5000000);
 
 	status_t result = reply.FindRef("ref", targetRef);
 	if (result == B_OK) {
@@ -813,10 +838,10 @@ TTracker::PrepareRelationFolder(BMessage *message, entry_ref* relationDirRef)
 
 	BMessage relationConfigs(context->relationConfigs);
 
-	// every view has its own folder (a TSID): the inode of the source is not unique across volumes, and two views
-	// of the same file must not overwrite each other
+	// every view has its own folder, below the SEN:ID of the file (the inode of the source is not unique across volumes): the same view of the same file
+	// is the same folder, it is not made twice
 	BString viewId;
-	TrackerSenRelations::NewViewId(&viewId);
+	TrackerSenRelations::ViewId(srcRef, "types", &viewId);
 
 	// the source is known by its SEN:ID, files without one by their inode
 	BString srcId;
@@ -932,7 +957,9 @@ TTracker::PrepareRelationTargetFolder(BMessage *message, entry_ref* relationDirR
 	}
 
 	const char* relationName = relationConf.GetString(sen::key::kRelationName);
-	bool isSelf    = relationConf.GetBool(sen::conf::kSelf);
+	// (a relation that says that it is a self relation, but that the menu "Open related" listed from the answer of the server, as Composition, is shown as that list)
+	bool isSelf    = relationConf.GetBool(sen::conf::kSelf)
+		&& !(message->HasMessage(sen::key::kRelations) && message->HasMessage(sen::key::kIdToRefMap));
 	bool isDynamic = relationConf.GetBool(sen::conf::kDynamic);
 
 	PRINT(("selected relation '%s' of type '%s' is %s and %s.\n",
@@ -980,7 +1007,8 @@ TTracker::PrepareRelationTargetFolder(BMessage *message, entry_ref* relationDirR
 
 			BMessenger server(sen::kServerSignature);
 			BMessage answer;
-			result = server.IsValid() ? server.SendMessage(&request, &answer) : B_ERROR;
+			// (the plugin that works the tree out may take its time: the server gives up on it after 90 s)
+			result = server.IsValid() ? server.SendMessage(&request, &answer, 100000000, 100000000) : B_ERROR;
 			if (result != B_OK) {
 				PRINT(("  X failed to get relation ROOT: %s\n", strerror(result) ));
 				return result;
@@ -1027,8 +1055,20 @@ TTracker::PrepareRelationTargetFolder(BMessage *message, entry_ref* relationDirR
 			menuAnswer = &answer;
 		}
 		BString storedViewId;
-		TrackerSenRelations::NewViewId(&storedViewId);
+		TrackerSenRelations::ViewId(srcRef, relationType, &storedViewId);
 		result = TrackerSenRelations::MaterializeType(srcRef, storedViewId.String(), relationType, relationDirRef, menuAnswer);
+		if (result == B_OK) {
+			// the item of a direction ("contains") opens its folder, which is in the folder of the relation
+			const char* direction = message->GetString(sen::key::kItemId, "");
+			BString directionName(direction);
+			directionName.ReplaceAll('/', '\\');
+			BDirectory relationDir(relationDirRef);
+			BEntry directionEntry;
+			entry_ref directionRef;
+			if (direction[0] != '\0' && relationDir.InitCheck() == B_OK && relationDir.FindEntry(directionName.String(), &directionEntry) == B_OK
+					&& directionEntry.IsDirectory() && directionEntry.GetRef(&directionRef) == B_OK)
+				*relationDirRef = directionRef;
+		}
 		if (result != B_NOT_SUPPORTED)
 			return result;
 		// not made as a folder of files (the answer has the tree): as it is
@@ -1038,8 +1078,12 @@ TTracker::PrepareRelationTargetFolder(BMessage *message, entry_ref* relationDirR
 
 	// create top-level relation dir for src relation
 	// TODO: pass in all configs and handle mixed types properly
+	// (a self relation: the view is of the item that was chosen, too, so that two items of one document are two folders)
+	BString viewPath(relationType);
+	if (isSelf && relationConf.GetString(sen::key::kItemId, "")[0] != '\0')
+		viewPath << "/" << relationConf.GetString(sen::key::kItemId, "");
 	BString viewId;
-	TrackerSenRelations::NewViewId(&viewId);
+	TrackerSenRelations::ViewId(srcRef, viewPath.String(), &viewId);
 	result = TrackerSenRelations::CreateRelationDirectory(viewId.String(), srcId.String(), TrackerSenRelations::DisplayNameOf(srcRef).String(), relationType, &relationConf, relationDirRef);
 	if ((result != B_OK)) {
 		PRINT(("could not create relation target folder: %s\n", strerror(result)));

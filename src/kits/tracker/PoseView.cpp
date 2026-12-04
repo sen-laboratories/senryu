@@ -2096,6 +2096,7 @@ BPoseView::CreatePoses(Model** models, PoseInfo* poseInfoArray, int32 count,
 			continue;
 		}
 		PoseInfo* poseInfo = &poseInfoArray[modelIndex];
+		model->SetNoThumbnail(HidesThumbnail(model));
 		BPose* pose = new BPose(model, this, clipboardMode);
 
 		if (resultingPoses)
@@ -3291,6 +3292,14 @@ BPoseView::ReadExtendedPoseInfo(Model* model)
 }
 
 
+bool
+BPoseView::HidesThumbnail(const Model* model) const
+{
+	// (an image is its thumbnail; anything else has the icon of its type in a list)
+	return ViewMode() == kListMode && model != NULL && strncmp(model->MimeType(), "image/", 6) != 0;
+}
+
+
 void
 BPoseView::SetViewMode(uint32 newMode)
 {
@@ -3353,6 +3362,16 @@ BPoseView::SetViewMode(uint32 newMode)
 	CommitActivePose();
 	SetIconPoseHeight();
 	GetLayoutInfo(newMode, &fGrid, &fOffset);
+
+	// SEN: the thumbnails are the icons in the icon views, the list shows the icons of the types (see Model::NoThumbnail())
+	if ((oldMode == kListMode) != (newMode == kListMode)) {
+		const int32 count = fPoseList->CountItems();
+		for (int32 index = 0; index < count; index++) {
+			BPose* pose = fPoseList->ItemAt(index);
+			if (pose != NULL && pose->TargetModel() != NULL)
+				pose->TargetModel()->SetNoThumbnail(HidesThumbnail(pose->TargetModel()));
+		}
+	}
 
 	// see if we need to map icons into new mode
 	bool mapIcons = false;
@@ -6628,14 +6647,17 @@ BPoseView::MoveSelectionOrEntryToTrash(const entry_ref* ref, bool selectNext)
 			entriesToDeleteOnTheSpot, &deviceHasTrash);
 	}
 
-	// SEN: files that have relations: the user is asked, and the relations are removed with the files
+	// SEN: a file that goes to the Trash keeps its relations (they come back when it is restored, and go when the Trash is emptied): nothing is asked. What is deleted
+	// on the spot has them removed with it, and the user is asked about those that have some.
 	{
 		BObjectList<entry_ref, true> everything(entriesToTrash->CountItems() + entriesToDeleteOnTheSpot->CountItems());
 		for (int32 index = 0; index < entriesToTrash->CountItems(); index++)
 			everything.AddItem(new entry_ref(*entriesToTrash->ItemAt(index)));
 		for (int32 index = 0; index < entriesToDeleteOnTheSpot->CountItems(); index++)
 			everything.AddItem(new entry_ref(*entriesToDeleteOnTheSpot->ItemAt(index)));
-		if (!TrackerSenRelations::ConfirmDeletion(everything, ShowRelationsInTracker)) {
+		if (!TrackerSenRelations::CanDelete(everything)
+			|| (entriesToDeleteOnTheSpot->CountItems() > 0
+				&& !TrackerSenRelations::ConfirmDeletion(*entriesToDeleteOnTheSpot, ShowRelationsInTracker))) {
 			delete entriesToTrash;
 			delete entriesToDeleteOnTheSpot;
 			return;
@@ -6744,7 +6766,7 @@ BPoseView::Delete(BObjectList<entry_ref, true>* list, bool selectNext, bool conf
 		return;
 	}
 
-	// SEN: files that have relations: the user is asked, and the relations are removed with the files
+	// SEN: files that are deleted for good and have relations: the user is asked; the relations go with the files (FSUtils)
 	if (!TrackerSenRelations::ConfirmDeletion(*list, ShowRelationsInTracker)) {
 		delete list;
 		return;

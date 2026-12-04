@@ -36,6 +36,10 @@ public:
 	 * MIME database, so that a menu can ask it. A relation without it is a link (a reference into a PDF): what is done with its file is done with the target.
 	 */
 	static bool			IsMaterialisableItem(const entry_ref& ref, BString* entityType = NULL);
+	/** a file of an entity type (a person, a book, an event: `entity/...`); its type is @p type */
+	static bool			IsEntityFile(const entry_ref& ref, BString* type = NULL);
+	/** set in the message of an item of a menu that lists the targets of a relation: the item stands for the target itself, whatever the relation says about itself (Composition) */
+	static constexpr char	kTargetItem[] = "SEN:menuTarget";
 	/**
 	 * Asks the SEN server (the plugin of the relation) for the entities of the items: a file of its own for each, found by its identifier if it was made before. @p entities has an
 	 * entry for each of @p items, in the same order; one that has no entity (the calendar has changed, the plugin could not make it) is left empty (name NULL). Runs the server's calls and
@@ -70,17 +74,30 @@ public:
 	 *  file of a type in the MIME database is named like the type), else its file name. The same as the SEN server gives targets. */
 	static BString	DisplayNameOf(const entry_ref& ref);
 	/**
-	 * Before files are deleted or moved to the Trash: a file that has relations (it lists targets in SEN:TO, which is what a file that is part of a
-	 * relation has: they are bidirectional) is asked about. The user is told that it has relations and decides; if the user agrees, the relations
-	 * of the files are removed (by the SEN server, on both sides) so that there are no dangling links; the files are then deleted as usual.
-	 * Relations that point to files that are gone are removed without asking. Files in the Trash are not asked about (their relations went when they
-	 * were put there).
-	 * The question says that the files have relations (not which: the folder of the relations shows that); with showRelations it has a button that
-	 * shows them (it is called for each file that has some, and the question is asked again).
-	 * @return false if the user cancelled (nothing was changed)
+	 * Whether this folder must never be deleted, renamed or moved away: the Default context (`~/config/settings/sen/contexts/default`: it stands for every file, and what is made new
+	 * without a context belongs to it) and the folder of the contexts that holds it. @p reason gets what is said to the user.
+	 */
+	static bool		IsProtectedFolder(const BEntry& entry, BString* reason = NULL);
+	/** Whether the files may be deleted or moved to the Trash at all (the Default context may not): if not, the user is told why. */
+	static bool		CanDelete(const BObjectList<entry_ref, true>& refs);
+	/**
+	 * Before files are deleted for good (a delete on the spot, or a file that cannot be moved to the Trash): a file that has relations to files that are there, or that other
+	 * files refer to (a context, a topic, a label), is asked about. The user is told that it has relations and decides; with showRelations the question has a button that shows them (it is
+	 * called for each file that has some, and the question is asked again). Nothing is removed here: the relations go when the file is really deleted (ForgetDeleted), so a user who
+	 * cancels later loses nothing. A file that is moved to the Trash is not asked about: it keeps its relations, they come back with it when it is restored, and they go when the
+	 * Trash is emptied. Files in the Trash are not asked about either (see HasNoRelations).
+	 * @return false if the user cancelled or the deletion is refused (nothing was changed)
 	 */
 	static bool		ConfirmDeletion(const BObjectList<entry_ref, true>& refs,
 						std::function<void(const entry_ref&)> showRelations = nullptr);
+	/** The `SEN:ID` of a file or folder; empty if it has none. Read BEFORE it is deleted: the id is an attribute of the file. */
+	static BString	SenIdOf(const BEntry& entry);
+	/**
+	 * A file that had the SEN:ID @p senId was deleted for good (@p ref is where it was): the server takes away what other files keep of it in their relations (SEN:TO and SEN:META,
+	 * the one-way relations among them), see sen::cmd::kRelationsRemoveReferences. Asynchronous; nothing happens without an id or a server (a server that is not there leaves
+	 * the references behind, which Check & Repair finds).
+	 */
+	static void		ForgetDeleted(const BString& senId, const entry_ref& ref);
 	/** A file that Tracker has made (new from a template, new related) is put into the sticky classifications of SEN (the server does it; asynchronous). */
 	static void		ApplySticky(const entry_ref& ref);
 	static status_t	GetSenIcon(const char* mimeType, const char* iconType,
@@ -96,9 +113,9 @@ public:
 						entry_ref* openDirRef);
 	/**
 	 * Create the folder that shows the relations of a type, below a folder of the view: `<temp>/sen/<viewId>/<relation type>`.
-	 * Every view has its own folder (a TSID), so that several views of the same file, or of files of different volumes (whose
+	 * Every view has its own folder (see ViewId()), so that different views of the same file, or of files of different volumes (whose
 	 * inodes are not unique), never share or overwrite one.
-	 * @param viewId   the folder of the view, see NewViewId()
+	 * @param viewId   the folder of the view, see ViewId()
 	 * @param sourceId the SEN:ID of the source of the relations (or its inode, where it has no ID), kept in the folder
 	 * @param sourceName the name of the source file, shown in the title of the folder ("<source> → <relation> relations")
 	 */
@@ -108,14 +125,29 @@ public:
 						entry_ref* relationDirRef);
 	/** The path of the folder of a relation type in a view (named after the relation, see CreateRelationDirectory()): where it is, or will be. */
 	static status_t	RelationDirectoryPath(const char* viewId, const char* relationType, const BMessage* relationConfig, BPath* path);
-	/** A new, unique name for the folder of a view: a TSID. */
-	static void		NewViewId(BString* viewId);
+	/**
+	 * The folder of a view, `<SEN:ID of the source>/<menu path>` below `<temp>/sen`: the SEN:ID is the anchor of everything that is shown of a file (a file without one is
+	 * anchored by its inode on its volume), the menu path that led to the view says which view it is, with `_` for `/` so that it can be read ("all", "all_Places", the
+	 * relation type, with the item of a self relation after it). The same view of the same file is always the same folder: opening it again does not make another one
+	 * (the folders of the views would pile up in the temp folder), but replaces it, see ClearView().
+	 * @param source    the file whose relations the view shows
+	 * @param menuPath  the path of the menu that opened the view, its parts separated by `/`
+	 * @param viewId    receives the folder of the view, relative to `<temp>/sen`. The folder is empty (a view that was there is removed).
+	 */
+	static void		ViewId(const entry_ref& source, const char* menuPath, BString* viewId);
+	/** The same for the view of several files (what they have in common): anchored by a hash of all their ids, so that the same selection is the same folder. */
+	static void		ViewIdOfSelection(const std::vector<entry_ref>& sources, const char* menuPath, BString* viewId);
+	/**
+	 * Remove a view that is there: the placeholders are deleted, but the relations that they stand for stay (RelationFolders forgets the folders first, or the removal of a
+	 * placeholder would remove its relation). A window that shows the old folder closes; the view is made again.
+	 */
+	static void		ClearView(const char* viewId);
 	/**
 	 * Show the stored relations of a type as files: ask the SEN server, make the folder of the type and a file for each
 	 * relation (named after its target, the properties are its attributes). The files are registered with RelationFolders,
 	 * which makes them editable. Dynamic relations are not stored and not handled here.
 	 * @param sourceRef    the file whose relations are shown
-	 * @param viewId       the folder of the view, see NewViewId()
+	 * @param viewId       the folder of the view, see ViewId()
 	 * @param typeDirRef   receives the folder of the type
 	 */
 	/**
@@ -179,6 +211,16 @@ public:
 	 * item per relation with the target ID, the name of the target (from the resolved targets) and the properties.
 	 */
 	static void		RelationsToList(const BMessage& relations, const BMessage& idToRef, const BMessage& idToName, BMessage* list);
+	/**
+	 * A kind that says which way a relation goes: the label of the relation or the one of its inverse ("contains", "contained in"). Other kinds say what the relation is
+	 * (the kinds of a spatial relation, the roles of a contribution) and are not a level of their own.
+	 */
+	static bool		IsDirectionKind(const BMessage& relationConfig, const char* kind);
+	/**
+	 * The list of RelationsToList() with the relations of a direction ("contains") below a node of that name, as the folders of the other levels of a relation are: the relation, what it
+	 * says, then the targets. What has no direction kind stays where it is.
+	 */
+	static void		GroupByDirection(const BMessage& relationConfig, BMessage* list);
 	static status_t	ConvertAttributesToMessage(const entry_ref* ref,
 						BMessage* params);
 	static status_t	GetRelationAttributeInfo(const char* relationType,

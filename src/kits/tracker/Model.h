@@ -151,6 +151,12 @@ public:
 		// called from the attribute changed calls to force a lookup of
 		// a new icon
 
+	// SEN: the thumbnail (Media:Thumbnail) is the icon in the icon and mini icon views; a list view shows the icon of the type instead (the logo of an institution,
+	// the photo of a person would hide what kind of file it is), except for an image, whose thumbnail is the picture itself
+	bool NoThumbnail() const { return fNoThumbnail; }
+	void SetNoThumbnail(bool noThumbnail);
+	void SetThumbnailHidden() { fThumbnailHidden = true; }
+
 	// symlink handling calls, mainly used by the IconCache
 	const Model* ResolveIfLink() const;
 	Model* ResolveIfLink();
@@ -271,6 +277,8 @@ private:
 	BString fLocalizedName;
 	bool fHasLocalizedName;
 	bool fLocalizedNameIsCached;
+	bool fNoThumbnail = false;
+	bool fThumbnailHidden = false;		// (the icon is that of the type because the thumbnail was left out)
 };
 
 
