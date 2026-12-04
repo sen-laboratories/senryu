@@ -2094,6 +2094,7 @@ BPoseView::CreatePoses(Model** models, PoseInfo* poseInfoArray, int32 count,
 			continue;
 		}
 		PoseInfo* poseInfo = &poseInfoArray[modelIndex];
+		model->SetNoThumbnail(HidesThumbnail(model));
 		BPose* pose = new BPose(model, this, clipboardMode);
 
 		if (resultingPoses)
@@ -3281,6 +3282,14 @@ BPoseView::ReadExtendedPoseInfo(Model* model)
 }
 
 
+bool
+BPoseView::HidesThumbnail(const Model* model) const
+{
+	// (an image is its thumbnail; anything else has the icon of its type in a list)
+	return ViewMode() == kListMode && model != NULL && strncmp(model->MimeType(), "image/", 6) != 0;
+}
+
+
 void
 BPoseView::SetViewMode(uint32 newMode)
 {
@@ -3343,6 +3352,16 @@ BPoseView::SetViewMode(uint32 newMode)
 	CommitActivePose();
 	SetIconPoseHeight();
 	GetLayoutInfo(newMode, &fGrid, &fOffset);
+
+	// SEN: the thumbnails are the icons in the icon views, the list shows the icons of the types (see Model::NoThumbnail())
+	if ((oldMode == kListMode) != (newMode == kListMode)) {
+		const int32 count = fPoseList->CountItems();
+		for (int32 index = 0; index < count; index++) {
+			BPose* pose = fPoseList->ItemAt(index);
+			if (pose != NULL && pose->TargetModel() != NULL)
+				pose->TargetModel()->SetNoThumbnail(HidesThumbnail(pose->TargetModel()));
+		}
+	}
 
 	// see if we need to map icons into new mode
 	bool mapIcons = false;

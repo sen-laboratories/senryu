@@ -76,6 +76,9 @@ All rights reserved.
 #include "MimeTypes.h"
 #include "Model.h"
 #include "Thumbnails.h"
+#include "Attributes.h"
+
+#include <fs_attr.h>
 
 
 //#if DEBUG
@@ -806,6 +809,19 @@ IconCache::GetNodeIcon(ModelNodeLazyOpener* modelOpener,
 {
 	*resultingOpenCache = nodeCacheLocker;
 	(*resultingOpenCache)->Lock();
+
+	// SEN: a list view shows the icon of the type of a file that has a thumbnail (unless it is an image): the node cache may hold the thumbnail for an icon view of the
+	// same file, so it is not asked
+	if (model->NoThumbnail()) {
+		modelOpener->OpenNode();
+		attr_info thumbnail;
+		if (model->Node() != NULL && model->Node()->GetAttrInfo(kAttrThumbnail, &thumbnail) == B_OK) {
+			model->SetThumbnailHidden();
+			(*resultingOpenCache)->Unlock();
+			*resultingOpenCache = NULL;
+			return NULL;
+		}
+	}
 
 	entry = fNodeCache.FindItem(model->NodeRef());
 	if (entry == NULL || !entry->HaveIconBitmap(NORMAL_ICON_ONLY, size)) {

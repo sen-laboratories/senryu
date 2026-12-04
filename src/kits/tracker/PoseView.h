@@ -141,6 +141,8 @@ public:
 	// switch between mini icon mode, icon mode and list mode
 	virtual void SetViewMode(uint32 mode);
 	uint32 ViewMode() const;
+	bool HidesThumbnail(const Model* model) const;
+		// SEN: whether a pose shows the icon of its type instead of its thumbnail (in a list, unless the file is an image)
 
 	// re-use the pose view for a new directory
 	virtual void SwitchDir(const entry_ref*, AttributeStreamNode* node = NULL);
