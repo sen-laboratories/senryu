@@ -2087,7 +2087,7 @@ TrackerSenRelations::MaterializeTypeOfSelection(const std::vector<entry_ref>& so
 
 namespace {
 
-/** Asks the SEN server for the relations of one type of a file (kRelationsGet); with @p configOnly only for the config of the type, which the server answers at once. */
+/** Asks the SEN server for the relations of one type of a file (kRelationsGet) for a folder of them; with @p configOnly only for the config of the type, which the server answers at once. */
 status_t
 AskServerForType(const entry_ref& sourceRef, const char* relationType, bool configOnly, BMessage* reply)
 {
@@ -2097,6 +2097,8 @@ AskServerForType(const entry_ref& sourceRef, const char* relationType, bool conf
 	ask.AddBool(sen::key::kIdToRefMap, true);
 	if (configOnly)
 		ask.AddBool(sen::key::kConfigOnly, true);
+	else
+		ask.AddBool(sen::key::kMaterialisePending, true);	// (a folder: the pending items of a lazy relation become entities in it; other relations have none)
 
 	BMessenger server(sen::kServerSignature);
 	// (a stored relation is answered at once; one that a plugin works out may ask a web service: the server gives up on it after 90 s)

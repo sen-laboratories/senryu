@@ -205,6 +205,12 @@ TTracker::HandleSenMessage(BMessage* message)
 				return true;	// abort
 			}
 
+			// a pending item of a lazy relation (a cited work that is no entity yet): its entity is made and opened (the source is the file of the menu)
+			if (message->GetBool(TrackerSenRelations::kPendingItem, false)) {
+				TrackerSenRelations::OpenItemAsEntity(srcRef, relationType.String(), relationProperties);
+				return true;
+			}
+
 			// (an item of a list of targets that a menu made from the answer of the server is the target itself, whatever the relation says about itself: Composition)
 			bool selfRelation = relationConfig.GetBool(sen::conf::kSelf, false) && !message->GetBool(TrackerSenRelations::kTargetItem, false);
 
@@ -1037,10 +1043,11 @@ TTracker::PrepareRelationTargetFolder(BMessage *message, entry_ref* relationDirR
 
 	} else {
 		// the view is made as for the menu of all relations (the files of the relations, which can be edited if they are stored), of the answer that the menu got:
-		// it was asked for once (a relation that asks a service on the internet is slow), the menu has the answer
+		// it was asked for once (a relation that asks a service on the internet is slow), the menu has the answer. Not when it has pending items (a lazy relation: the works that a
+		// paper cites that are no entities yet): the folder asks the server, which makes their entities first.
 		BMessage answer;
 		const BMessage* menuAnswer = NULL;
-		if (message->FindMessage(sen::key::kRelations, &relations) == B_OK && message->HasMessage(sen::key::kIdToRefMap)) {
+		if (message->FindMessage(sen::key::kRelations, &relations) == B_OK && message->HasMessage(sen::key::kIdToRefMap) && !message->HasMessage(sen::key::kPendingItems)) {
 			answer.AddMessage(sen::key::kRelations, &relations);
 			BMessage part;
 			if (message->FindMessage(sen::key::kIdToRefMap, &part) == B_OK)

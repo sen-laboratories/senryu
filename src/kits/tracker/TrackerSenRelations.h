@@ -40,6 +40,8 @@ public:
 	static bool			IsEntityFile(const entry_ref& ref, BString* type = NULL);
 	/** set in the message of an item of a menu that lists the targets of a relation: the item stands for the target itself, whatever the relation says about itself (Composition) */
 	static constexpr char	kTargetItem[] = "SEN:menuTarget";
+	/** bool in the message of a menu item: the item is a pending item of a lazy relation (sen::key::kPendingItems), opened as the entity that it stands for */
+	static constexpr char	kPendingItem[] = "SEN:menuPending";
 	/**
 	 * Asks the SEN server (the plugin of the relation) for the entities of the items: a file of its own for each, found by its identifier if it was made before. @p entities has an
 	 * entry for each of @p items, in the same order; one that has no entity (the calendar has changed, the plugin could not make it) is left empty (name NULL). Runs the server's calls and

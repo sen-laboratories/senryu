@@ -122,6 +122,9 @@ OpenRelationTargetsMenu::StartBuildingItemList()
 
 	// prepare items with relation targets result from SEN
 	BMessage request(fEntriesToOpen);
+	// (the menu lists the pending items of a lazy relation, too: the works that a paper cites that are no entities yet)
+	if (request.what == sen::cmd::kRelationsGet)
+		request.AddBool(sen::key::kResolvePending, true);
 	RelationContextRef context = RelationContexts::Find(&fEntriesToOpen);
 	if (context != NULL && fEntriesToOpen.what == sen::cmd::kRelationsGetSelf && !context->pluginConfig.IsEmpty()) {
 		// the server need not look for the plugins again
@@ -644,6 +647,39 @@ status_t OpenRelationTargetsMenu::AddRelationTargetItems(uint32* targetCount)
 		}
 	}
 
+	// The pending items of a lazy relation (the works that a paper cites that are no entities yet): listed by their name, with the icon of the entity that they stand for. Choosing one
+	// makes the entity (the server asks the plugin of the relation) and opens it; the relation folder makes all of them.
+	entry_ref menuSource;
+	const bool hasSource = fEntriesToOpen.FindRef(sen::key::kSourceRef, &menuSource) == B_OK;
+	const char* entityType = directionConfig.GetString(sen::conf::kMaterialiseAs, B_FILE_MIMETYPE);
+	BMessage pendingItem;
+	for (int32 i = 0; hasSource && fRelationTargetsReply->FindMessage(sen::key::kPendingItems, i, &pendingItem) == B_OK; i++) {
+		const char* key = pendingItem.GetString(sen::key::kItemId, "");
+		if (key[0] == '\0')
+			continue;
+		if (i == 0 && *targetCount > 0)
+			AddSeparatorItem();
+		BMessage itemMessage(sen::cmd::kOpenRelationTarget);
+		itemMessage.AddRef(sen::key::kSourceRef, &menuSource);
+		itemMessage.AddString(sen::key::kRelationType, relationType);
+		itemMessage.AddBool(TrackerSenRelations::kPendingItem, true);
+		if (hasContext)
+			RelationContexts::Tag(&itemMessage, contextId);
+		else
+			itemMessage.AddMessage(sen::key::kRelationConfig, &relationConfig);
+		BMessage properties;
+		properties.AddString(sen::key::kItemId, key);
+		itemMessage.AddMessage(sen::key::kRelationProperties, &properties);
+
+		BString name(pendingItem.GetString(sensei::key::kName, ""));
+		if (name.IsEmpty())
+			name = pendingItem.GetString("dc:title", key);
+		IconMenuItem* item = new IconMenuItem(name.String(), new BMessage(itemMessage), entityType);
+		item->SetTarget(be_app_messenger);
+		AddItem(item);
+		(*targetCount)++;
+	}
+
 	// cache relations in parent open relations menu item message itself,
 	// so we can reuse it for the relation target view
 	// (the item of this menu: FindItem() by the command would find the first of all relation types)
@@ -657,6 +693,11 @@ status_t OpenRelationTargetsMenu::AddRelationTargetItems(uint32* targetCount)
 		openRelationTargetsItemMsg->AddMessage(sen::key::kRelations, &relations);
 		openRelationTargetsItemMsg->AddMessage(sen::key::kIdToRefMap, &idToRef);
 		openRelationTargetsItemMsg->AddMessage(sen::key::kIdToNameMap, &idToName);
+		// (with pending items the folder asks the server again: it makes their entities first)
+		openRelationTargetsItemMsg->RemoveName(sen::key::kPendingItems);
+		BMessage pendingCopy;
+		for (int32 i = 0; fRelationTargetsReply->FindMessage(sen::key::kPendingItems, i, &pendingCopy) == B_OK; i++)
+			openRelationTargetsItemMsg->AddMessage(sen::key::kPendingItems, &pendingCopy);
 
 		// the item of a direction opens the folder of that direction, below the folder of the relation (it has what the item of the relation has, and says which one)
 		for (const auto& each : directions) {
