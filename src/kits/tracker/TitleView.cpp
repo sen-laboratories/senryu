@@ -110,7 +110,8 @@ BTitleView::BTitleView(BPoseView* view)
 	fHorizontalResizeCursor(B_CURSOR_ID_RESIZE_EAST_WEST),
 	fPreviouslyClickedColumnTitle(0),
 	fPreviousLeftClickTime(0),
-	fTrackingState(NULL)
+	fTrackingState(NULL),
+	fToolTipColumn(NULL)
 {
 	SetHighUIColor(B_PANEL_BACKGROUND_COLOR);
 	SetLowUIColor(B_PANEL_BACKGROUND_COLOR);
@@ -375,6 +376,15 @@ BTitleView::MouseMoved(BPoint where, uint32 code, const BMessage* dragMessage)
 		return;
 	}
 
+	// SEN: a tool tip that is shown is about one column: it goes when the mouse is over another
+	if (fToolTipColumn != NULL) {
+		BColumnTitle* title = FindColumnTitle(where);
+		if (code == B_EXITED_VIEW || title == NULL || title->Column() != fToolTipColumn) {
+			HideToolTip();
+			fToolTipColumn = NULL;
+		}
+	}
+
 	switch (code) {
 		default:
 			if (InColumnResizeArea(where) && window->IsActive())
@@ -389,6 +399,25 @@ BTitleView::MouseMoved(BPoint where, uint32 code, const BMessage* dragMessage)
 	}
 
 	_inherited::MouseMoved(where, code, dragMessage);
+}
+
+
+bool
+BTitleView::GetToolTipAt(BPoint where, BToolTip** _tip)
+{
+	// (none while a column is dragged or resized)
+	BColumnTitle* title = fTrackingState == NULL ? FindColumnTitle(where) : NULL;
+	if (title == NULL)
+		return false;
+
+	BString help = fPoseView->ColumnDescription(title->Column());
+	if (help.IsEmpty())
+		return false;
+
+	SetToolTip(help.String());
+	fToolTipColumn = title->Column();
+	*_tip = ToolTip();
+	return *_tip != NULL;
 }
 
 

@@ -96,6 +96,95 @@ IsOntologiesFolder(const Model* model)
 }
 
 
+/** whether the type declares the attribute, and what it says that the attribute is (may be nothing) */
+static bool
+Declares(const char* type, const char* attribute, BString* description)
+{
+	BMessage info;
+	const char* name;
+	if (BMimeType(type).GetAttrInfo(&info) != B_OK)
+		return false;
+	for (int32 index = 0; info.FindString("attr:name", index, &name) == B_OK; index++) {
+		if (strcmp(name, attribute) == 0) {
+			*description = info.GetString(sen::attr::kAttrInfoDescription, index, "");
+			return true;
+		}
+	}
+	return false;
+}
+
+
+/** a tool tip does not wrap its text: broken at the spaces */
+static BString
+WrapForToolTip(const BString& text)
+{
+	const int32 kLineLength = 60;
+	BString wrapped(text);
+	int32 lineStart = 0, space = -1;
+	for (int32 i = 0; i < wrapped.Length(); i++) {
+		if (wrapped[i] == '\n') {
+			lineStart = i + 1;
+			space = -1;
+		} else if (wrapped[i] == ' ')
+			space = i;
+		if (i - lineStart >= kLineLength && space > lineStart) {
+			wrapped.SetByteAt(space, '\n');
+			lineStart = space + 1;
+			space = -1;
+		}
+	}
+	return wrapped;
+}
+
+
+BString
+BPoseView::ColumnDescription(const BColumn* column) const
+{
+	// (name, size, dates... are no attributes of a type)
+	if (column == NULL || column->StatField())
+		return BString();
+
+	// the types of the files that are shown (also what they are by their meaning, META:TYPE) say what the column means here. Of many files the
+	// first ones are enough to know the types.
+	const int32 kFilesLookedAt = 100;
+	std::set<std::string> types;
+	for (int32 i = 0; i < std::min(fPoseList->CountItems(), kFilesLookedAt); i++) {
+		Model* model = fPoseList->ItemAt(i)->TargetModel();
+		types.insert(model->MimeType());
+		BString semanticType;
+		BNode node(model->EntryRef());
+		if (node.ReadAttrString(sen::attr::kType, &semanticType) == B_OK && !semanticType.IsEmpty())
+			types.insert(semanticType.String());
+	}
+
+	BString description, said;
+	bool declared = false;
+	for (const std::string& type : types) {
+		if (Declares(type.c_str(), column->AttrName(), &said)) {
+			declared = true;
+			if (!said.IsEmpty())
+				return WrapForToolTip(said);
+		}
+	}
+
+	// no file shown declares it (an empty folder): only what every type that declares it agrees on. The same name means the title of an event
+	// in one type and that of a paper in another.
+	BMessage installed;
+	if (!declared && BMimeType::GetInstalledTypes(&installed) == B_OK) {
+		const char* type;
+		for (int32 i = 0; installed.FindString("types", i, &type) == B_OK; i++) {
+			if (!Declares(type, column->AttrName(), &said))
+				continue;
+			if (said.IsEmpty() || (!description.IsEmpty() && description != said))
+				return BString();
+			description = said;
+		}
+	}
+
+	return WrapForToolTip(description);
+}
+
+
 /** the columns for the attributes of an attribute info that are meant to be displayed (and not there yet) */
 void
 BPoseView::AddColumnsOfAttributeInfo(const BMessage& info)

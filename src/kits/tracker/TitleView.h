@@ -85,6 +85,8 @@ public:
 
 protected:
 	void MouseMoved(BPoint, uint32, const BMessage*);
+	// SEN: the tool tip of a column says what its attribute is
+	virtual	bool GetToolTipAt(BPoint where, BToolTip** _tip);
 
 private:
 	BColumnTitle* FindColumnTitle(BPoint) const;
@@ -100,6 +102,8 @@ private:
 	BColumnTitle* fPreviouslyClickedColumnTitle;
 	bigtime_t fPreviousLeftClickTime;
 	ColumnTrackState* fTrackingState;
+			const BColumn*		fToolTipColumn;
+				// SEN: the column that the tool tip is about, only compared
 
 	static OffscreenBitmap* sOffscreen;
 
