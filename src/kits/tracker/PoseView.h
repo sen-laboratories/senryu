@@ -494,6 +494,8 @@ protected:
 	status_t RequestOpenRelations(uint32 what, OpenRelationsRequest* request);
 	status_t ExtractRefsFromSelection(BMessage* refs);
 	status_t EnrichRefsFromSelection(bool wipe = true);
+	/** opens the folder of each selected entity with it selected, in a Library if it is in one ("Reveal location"); a file of a relation view stands for its target */
+	status_t RevealSelectionLocation();
 	/**
 	 * The selected files are added to the Library of a context (kCopyToLibrary, "Add to Library"): the items of a relation whose items are entities (the events of a calendar) become files of
 	 * their own there, an entity (a person, a book) is copied into the folder of its type. @p context is the name of the context, NULL for the current one. What is there already is left

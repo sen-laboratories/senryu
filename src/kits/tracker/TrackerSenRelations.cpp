@@ -14,6 +14,7 @@
 #include <FindDirectory.h>
 #include <MimeType.h>
 #include <algorithm>
+#include <map>
 #include <set>
 #include <Messenger.h>
 #include <Node.h>
@@ -183,6 +184,48 @@ CopyTargetIcon(BNode& relationNode, const entry_ref& target, const BString& targ
 }
 
 
+namespace {
+
+/** the name of a relation file, from a title that can be a whole entry of a reference list: short enough that what tells two apart still shows */
+BString
+RelationFileName(const char* title)
+{
+	static const int32 kMaxChars = 100;
+	BString name(title);
+	if (name.CountChars() > kMaxChars) {
+		name.TruncateChars(kMaxChars - 1);
+		name.Trim();
+		name << B_UTF8_ELLIPSIS;
+	}
+	name.ReplaceAll('/', '\\');
+	return name;
+}
+
+
+/** the place in the target that a relation is about, "pp. 46-48, Section 3.2": empty if it is about the target as a whole */
+BString
+PlaceInTarget(const BMessage& properties)
+{
+	BString place;
+	const int32 first = properties.GetInt32("schema:pageStart", 0);
+	const int32 last = properties.GetInt32("schema:pageEnd", 0);
+	if (first > 0 && last > first)
+		place << "pp. " << first << "-" << last;
+	else if (first > 0)
+		place << "p. " << first;
+	BString section(properties.GetString("SEN:REL:section", ""));
+	if (!section.IsEmpty()) {
+		if (!place.IsEmpty())
+			place << ", ";
+		place << section;
+	}
+	place.ReplaceAll('/', '\\');
+	return place;
+}
+
+}	// namespace
+
+
 status_t
 TrackerSenRelations::WriteTargetRelations(
 	BMessage  *relations,
@@ -233,9 +276,9 @@ TrackerSenRelations::WriteTargetRelations(
 
 	PRINT(("  o processing relation dir '%s' with %d relations...\n", relationDirPath.Path(), countRelations ));
 
-	// A target that has several relations here (a director who is also the writer) would get the same name for each: all of
-	// them are told apart by their role, "Ang Lee (Director)" and "Ang Lee (Writer)". Only what has the same name as another
-	// gets the role, so most entries are named after their target alone.
+	// A target that has several relations here (a director who is also the writer, a work that is cited with two page ranges) would get the same name for each: all of
+	// them are told apart by their role, "Ang Lee (Director)" and "Ang Lee (Writer)", or by the place in the target. Only what has the same name as another
+	// gets this, so most entries are named after their target alone.
 	std::vector<BString> baseNames;
 	for (int32 relationIndex = 0; relationIndex < countRelations; relationIndex++) {
 		BMessage properties;
@@ -247,9 +290,10 @@ TrackerSenRelations::WriteTargetRelations(
 		}
 		if (name.IsEmpty())
 			name = shortName;
-		name.ReplaceAll('/', '\\');
-		baseNames.push_back(name);
+		baseNames.push_back(RelationFileName(name.String()));
 	}
+	// which target a name was given to: a further relation to the same target is numbered, another target with the same name is not
+	std::map<BString, BString> targetOfName;
 
 	// iterate through all target relations and get relation properties for each, then populate relation targets dir
     // with matching target refs, creating files with relation properties in file attributes.
@@ -293,37 +337,48 @@ TrackerSenRelations::WriteTargetRelations(
 		}
 
 		// file/dir name must be valid
-		entryName.ReplaceAll('/', '\\');
+		entryName = RelationFileName(entryName.String());
 
-		// the same name as another relation of the list: the role tells them apart (all of them have it, not only the later ones)
+		// the same name as another relation of the list: the role tells them apart, else the place in the target (all of them have it, not only the later ones)
 		int32 sameName = 0;
 		for (const BString& other : baseNames) {
 			if (other == entryName)
 				sameName++;
 		}
 		const char* role = properties.GetString(sen::onto::core::attr::kRelRole, "");
-		if (sameName > 1 && role[0] != '\0') {
-			BString roleText(role);
-			roleText.ReplaceAll('/', '\\');
-			entryName << " (" << roleText << ")";
+		if (sameName > 1) {
+			BString apart(role);
+			if (apart.IsEmpty())
+				apart = PlaceInTarget(properties);
+			apart.ReplaceAll('/', '\\');
+			if (!apart.IsEmpty())
+				entryName << " (" << apart << ")";
 		}
 
 		// ensure file/dir name is unique. Two targets with the same name (two schools called alike): the second is named like its file, which is unique in its folder and tells
 		// them apart the way the Library does ("Volksschule X (Speisinger Straße 20)", else the number at OpenStreetMap)
+		const BString wanted(entryName);
 		if (BEntry(&relationDir, entryName.String()).Exists()) {
 			entry_ref targetRef;
-			if (properties.FindRef(sen::attr::kRelationTargetRef, &targetRef) == B_OK) {
+			const auto named = targetOfName.find(wanted);
+			const bool sameTarget = named != targetOfName.end() && targetId != NULL && named->second == targetId;
+			if (!sameTarget && properties.FindRef(sen::attr::kRelationTargetRef, &targetRef) == B_OK) {
 				BString fileName(targetRef.name);
 				fileName.ReplaceAll('/', '\\');
 				if (fileName != entryName && !BEntry(&relationDir, fileName.String()).Exists())
 					entryName = fileName;
 			}
 		}
-		// (two relations with the same role, or a target without a file: the second one is numbered)
+		// (two relations with the same target that nothing else tells apart, or a target without a file: counted from 2)
 		if (BEntry(&relationDir, entryName.String()).Exists()) {
-			// human readable 1-based index, following the first relation #0 (without index)
-			entryName << " #" << relationIndex + 1;
+			const BString base(entryName);
+			for (int32 number = 2; BEntry(&relationDir, entryName.String()).Exists(); number++) {
+				entryName = base;
+				entryName << " #" << number;
+			}
 		}
+		if (targetId != NULL)
+			targetOfName[entryName] = targetId;
 
 		// since dynamic relations are generated, they cannot be changed
 		// Note: Haiku is single user so perms have to apply to root, too

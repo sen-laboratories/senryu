@@ -39,6 +39,7 @@
 #include <Volume.h>
 #include <VolumeRoster.h>
 
+#include <map>
 #include <stdlib.h>
 #include <stdio.h>
 #include <thread>
@@ -48,6 +49,32 @@
 
 /** set on the nodes below the top level of a self relation: they are not grouped by kind again */
 static const char* const kNestedLevel = "SEN:nestedLevel";
+
+
+/** the label of a target: a title can be a whole entry of a reference list, which would make the menu as wide as the screen */
+static BString
+TargetLabel(const BString& name)
+{
+	BString label(name);
+	be_plain_font->TruncateString(&label, B_TRUNCATE_END, be_plain_font->Size() * 32);
+	return label;
+}
+
+
+/** the name of a type of classification for the targets of it, "Topics": the types have no plural of their own (the same as the menus of SEN in the Deskbar) */
+static BString
+TypeGroupName(const char* type)
+{
+	char shortName[B_MIME_TYPE_LENGTH];
+	BString name(BMimeType(type).GetShortDescription(shortName) == B_OK && shortName[0] != '\0' ? shortName : type);
+	if (name.EndsWith("s") || name.EndsWith("x"))
+		name << "es";
+	else if (name.EndsWith("y") && name.Length() > 1)
+		name.Truncate(name.Length() - 1).Append("ies");
+	else
+		name << "s";
+	return name;
+}
 
 OpenRelationTargetsMenu::OpenRelationTargetsMenu(const char* label, const BMessage* entriesToOpen,
 	BWindow* parentWindow, const BMessenger &messenger)
@@ -555,6 +582,9 @@ status_t OpenRelationTargetsMenu::AddRelationTargetItems(uint32* targetCount)
 		directionConfig = relationConfig;
 	}
 	std::vector<std::pair<BString, BMenu*>> directions;	// kind, menu
+	// the associations of a file are of several types (labels, topics, projects...): a submenu for each
+	const bool byType = relationType == sen::mime::kAssociationRelation;
+	std::map<BString, std::pair<BString, BMenu*>> typeMenus;	// name of the group: type, menu
 
 	char*       idKey;
     type_code   typeCode;
@@ -603,14 +633,22 @@ status_t OpenRelationTargetsMenu::AddRelationTargetItems(uint32* targetCount)
 				Model model(&ref, true, true);
 				if (model.InitCheck() != B_OK) {
 					PRINT(("target of relation vanished: %s\n", strerror(model.InitCheck())));
-					IconMenuItem* goneItem = new IconMenuItem(name.String(), new BMessage(), B_LINK_MIMETYPE);
+					IconMenuItem* goneItem = new IconMenuItem(TargetLabel(name).String(), new BMessage(), B_LINK_MIMETYPE);
 					goneItem->SetEnabled(false);
 					itemMenu->AddItem(goneItem);
 					(*targetCount)++;
 					continue;
 				}
 
-				ModelMenuItem* item = new ModelMenuItem(&model, name.String(), new BMessage(itemMessage));
+				if (byType && itemMenu == this) {
+					const BString group = TypeGroupName(model.MimeType());
+					std::pair<BString, BMenu*>& typeMenu = typeMenus[group];
+					if (typeMenu.second == NULL)
+						typeMenu = std::make_pair(BString(model.MimeType()), new BMenu(group.String()));
+					itemMenu = typeMenu.second;
+				}
+
+				ModelMenuItem* item = new ModelMenuItem(&model, TargetLabel(name).String(), new BMessage(itemMessage));
 				item->SetTarget(be_app_messenger);
 				itemMenu->AddItem(item);
 
@@ -621,6 +659,9 @@ status_t OpenRelationTargetsMenu::AddRelationTargetItems(uint32* targetCount)
 			PRINT(("error adding target ref for relation: %s\n", strerror(result) ));
 		}
 	}	// for id_ref ...
+
+	for (const auto& each : typeMenus)
+		AddItem(new IconMenuItem(each.second.second, NULL, each.second.first.String()));
 
 	// the targets that have no file (any more) are in the menu as well, with the icon of a broken link: they are in the folder of the relation
 	// (where they can be deleted), so the menu does not leave them out. There is nothing to open, so the items are disabled.
@@ -640,7 +681,7 @@ status_t OpenRelationTargetsMenu::AddRelationTargetItems(uint32* targetCount)
 			const char* role = properties.GetString("SEN:REL:Role", "");
 			if (role[0] != '\0')
 				name << " (" << role << ")";
-			IconMenuItem* item = new IconMenuItem(name.String(), new BMessage(), B_LINK_MIMETYPE);
+			IconMenuItem* item = new IconMenuItem(TargetLabel(name).String(), new BMessage(), B_LINK_MIMETYPE);
 			item->SetEnabled(false);
 			AddItem(item);
 			(*targetCount)++;
@@ -674,7 +715,7 @@ status_t OpenRelationTargetsMenu::AddRelationTargetItems(uint32* targetCount)
 		BString name(pendingItem.GetString(sensei::key::kName, ""));
 		if (name.IsEmpty())
 			name = pendingItem.GetString("dc:title", key);
-		IconMenuItem* item = new IconMenuItem(name.String(), new BMessage(itemMessage), entityType);
+		IconMenuItem* item = new IconMenuItem(TargetLabel(name).String(), new BMessage(itemMessage), entityType);
 		item->SetTarget(be_app_messenger);
 		AddItem(item);
 		(*targetCount)++;

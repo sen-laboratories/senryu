@@ -2303,7 +2303,7 @@ private:
 };
 
 
-// the separators around "Add to Library" (the one after it is only added if no separator follows anyway): they go with the item
+// the separators around "Reveal location" and "Add to Library" (the one after them is only added if no separator follows anyway): they go with the items
 class LibrarySeparatorItem : public BSeparatorItem {
 };
 
@@ -2327,19 +2327,24 @@ RemoveRelationItems(BMenu* parent, uint32 command, BMenuItem** stored, bool sepa
 				&& dynamic_cast<BSeparatorItem*>(parent->ItemAt(index + 1)) != NULL) {
 			delete parent->RemoveItem(index + 1);
 		}
-		// (the separators of "Add to Library" go with it: the one after it first, so that the index of the one before stays right)
-		if (command == kCopyToLibrary && index + 1 < parent->CountItems()
-				&& dynamic_cast<LibrarySeparatorItem*>(parent->ItemAt(index + 1)) != NULL) {
-			delete parent->RemoveItem(index + 1);
-		}
 		parent->RemoveItem(item);
-		if (command == kCopyToLibrary && index > 0
-				&& dynamic_cast<LibrarySeparatorItem*>(parent->ItemAt(index - 1)) != NULL) {
-			delete parent->RemoveItem(index - 1);
-		}
 		if (stored != NULL && *stored == item)
 			*stored = NULL;
 		delete item;
+	}
+}
+
+
+// the group of "Reveal location" and "Add to Library", with its separators
+static void
+RemoveLibraryItems(BMenu* parent)
+{
+	for (int32 index = parent->CountItems() - 1; index >= 0; index--) {
+		BMenuItem* item = parent->ItemAt(index);
+		if (item != NULL && (item->Command() == kCopyToLibrary || item->Command() == kRevealLocation
+				|| dynamic_cast<LibrarySeparatorItem*>(item) != NULL)) {
+			delete parent->RemoveItem(index);
+		}
 	}
 }
 
@@ -2484,7 +2489,7 @@ BContainerWindow::SetupOpenRelationsMenu(BMenu* parent, const entry_ref* ref)
 	// remove existing relation items from old menu, same for self relations
 	RemoveRelationItems(parent, kOpenRelations, &fOpenRelationsItem);
 	RemoveRelationItems(parent, kOpenSelfRelations, &fOpenSelfRelationsItem);
-	RemoveRelationItems(parent, kCopyToLibrary, NULL);
+	RemoveLibraryItems(parent);
 
 	int32 count = PoseView()->CountSelected();
 	if (count == 0) {
@@ -2518,6 +2523,7 @@ BContainerWindow::SetupOpenRelationsMenu(BMenu* parent, const entry_ref* ref)
 
 	bool anyItem = false;
 	bool anyEntity = false;
+	bool anyStandIn = false;		// (a file of a relation view, which stands for a file that is somewhere else)
 	std::vector<entry_ref> entities;		// (what is selected and is an entity: the contexts that have them all are greyed out in "Add to Library")
 	for (int32 index = 0; index < count; index++) {
 		BPose* pose = PoseView()->SelectionList()->ItemAt(index);
@@ -2529,6 +2535,8 @@ BContainerWindow::SetupOpenRelationsMenu(BMenu* parent, const entry_ref* ref)
 		} else {
 			entry_ref relatedRef = TrackerSenRelations::RelationTargetOrSelf(pose->TargetModel()->EntryRef());
 			message.AddRef("refs", &relatedRef);
+			if (relatedRef != *pose->TargetModel()->EntryRef())
+				anyStandIn = true;
 			// (a person, a book, ...: can be added to a Library, also from the view of a relation that lists it)
 			if (TrackerSenRelations::IsEntityFile(relatedRef)) {
 				anyEntity = true;
@@ -2588,15 +2596,22 @@ BContainerWindow::SetupOpenRelationsMenu(BMenu* parent, const entry_ref* ref)
 		Shortcuts()->UpdateOpenSelfRelationsItem(fOpenSelfRelationsItem);
 	}
 
-	// What is an entity (a person, a book) or stands for one (the events of a calendar) can be added to the Library of a context. It is a group of its own, after the relations: a
-	// separator before it, and one after it unless one follows already. The item adds to the current context; its submenu lists the contexts (the current one in bold) to add
-	// to another one, and only there (the copies in other Libraries stay as they are).
+	// A group of its own, after the relations: a separator before it, and one after it unless one follows already. "Reveal location" shows an entity where it is in a Library (else
+	// where it is), and the file that a relation view stands for. What is an entity (a person, a book) or stands for one (the events of a calendar) can be added to the Library of a
+	// context: the item adds to the current context; its submenu lists the contexts (the current one in bold) to add to another one, and only there (the copies in other Libraries stay
+	// as they are).
 	std::vector<std::string> names;
 	std::string current;
 	if (anyItem || anyEntity) {
 		sen::contexts::List(&names, &current);
 		// (the default context is no choice here: it is the generic catch-all, the entities are in its Library anyway, so adding to it would change nothing)
 		names.erase(std::remove(names.begin(), names.end(), std::string(sen::config::kContextDefault)), names.end());
+	}
+	std::vector<BMenuItem*> group;
+	if (anyEntity || anyStandIn) {
+		BMenuItem* reveal = new BMenuItem(B_TRANSLATE("Reveal location"), new BMessage(kRevealLocation));
+		reveal->SetTarget(PoseView());
+		group.push_back(reveal);
 	}
 	// (without another context there is nothing to add to: the item is there, greyed out)
 	if (anyItem || anyEntity) {
@@ -2615,11 +2630,15 @@ BContainerWindow::SetupOpenRelationsMenu(BMenu* parent, const entry_ref* ref)
 		BMenuItem* copyItem = new BMenuItem(contexts, new BMessage(kCopyToLibrary));
 		copyItem->SetTarget(PoseView());
 		copyItem->SetEnabled(!names.empty());
-		int32 copyIndex = std::min(menuIndex + 3, parent->CountItems());
-		parent->AddItem(new LibrarySeparatorItem(), copyIndex);
-		parent->AddItem(copyItem, copyIndex + 1);
-		if (dynamic_cast<BSeparatorItem*>(parent->ItemAt(copyIndex + 2)) == NULL)
-			parent->AddItem(new LibrarySeparatorItem(), copyIndex + 2);
+		group.push_back(copyItem);
+	}
+	if (!group.empty()) {
+		int32 groupIndex = std::min(menuIndex + 3, parent->CountItems());
+		parent->AddItem(new LibrarySeparatorItem(), groupIndex++);
+		for (BMenuItem* item : group)
+			parent->AddItem(item, groupIndex++);
+		if (dynamic_cast<BSeparatorItem*>(parent->ItemAt(groupIndex)) == NULL)
+			parent->AddItem(new LibrarySeparatorItem(), groupIndex);
 	}
 }
 

@@ -67,6 +67,7 @@ All rights reserved.
 #include "RelationFolders.h"
 #include "RelationLabelWindow.h"
 #include "TrackerSenRelations.h"
+#include <algorithm>
 #include <map>
 #include <set>
 #include <string>
@@ -320,6 +321,7 @@ BPoseView::HandleSenMessage(BMessage* message)
 		case kOpenRelations:
 		case kOpenSelfRelations:
 		case kCopyToLibrary:
+		case kRevealLocation:
 		case sensei::cmd::kExtract:
 		case sensei::cmd::kEnrich:
 		case sensei::cmd::kIdentify:
@@ -370,6 +372,10 @@ BPoseView::HandleSenMessage(BMessage* message)
 			result = AddSelectionToLibrary(message->GetString(sen::key::kContext, (const char*)NULL));
 			break;
 
+		case kRevealLocation:
+			result = RevealSelectionLocation();
+			break;
+
 		case sensei::cmd::kExtract:
 			PRINT(("PoseView::SENSEI extract called.\n"));
 			break;
@@ -403,6 +409,88 @@ BPoseView::HandleSenMessage(BMessage* message)
 	message->SendReply(&reply);
 
 	return true;
+}
+
+
+/**
+ * Where an entity is to be shown: the file itself if it is in a Library, else the entity of its name and type in the Library of a context (the current one first, then the default
+ * one, then the others), else the file itself. Any other file is shown where it is.
+ */
+static entry_ref
+LocationToReveal(const entry_ref& file)
+{
+	BString type;
+	if (!TrackerSenRelations::IsEntityFile(file, &type))
+		return file;
+
+	std::vector<std::string> names;
+	std::string current;
+	sen::contexts::List(&names, &current);
+	names.erase(std::remove(names.begin(), names.end(), current), names.end());
+	const std::string defaultContext(sen::config::kContextDefault);
+	std::stable_partition(names.begin(), names.end(), [&defaultContext](const std::string& name) { return name == defaultContext; });
+	names.insert(names.begin(), current);
+
+	BEntry parent;
+	node_ref parentNode;
+	if (BEntry(&file).GetParent(&parent) != B_OK || parent.GetNodeRef(&parentNode) != B_OK)
+		return file;
+
+	entry_ref inLibrary;
+	bool found = false;
+	for (const std::string& name : names) {
+		BString path;
+		if (sen::library::PathFor(type.String(), &path, name.c_str()) != B_OK)
+			continue;
+		BDirectory folder(path.String());
+		node_ref folderNode;
+		if (folder.InitCheck() != B_OK || folder.GetNodeRef(&folderNode) != B_OK)
+			continue;
+		if (folderNode == parentNode)
+			return file;
+		BEntry entry(&folder, file.name);
+		entry_ref ref;
+		BString foundType;
+		if (!found && entry.GetRef(&ref) == B_OK && TrackerSenRelations::IsEntityFile(ref, &foundType) && foundType == type) {
+			inLibrary = ref;
+			found = true;
+		}
+	}
+	return found ? inLibrary : file;
+}
+
+
+status_t
+BPoseView::RevealSelectionLocation()
+{
+	std::vector<entry_ref> files;
+	for (int32 index = 0; index < CountSelected(); index++) {
+		const entry_ref* ref = fSelectionList->ItemAt(index)->TargetModel()->ResolveIfLink()->EntryRef();
+		files.push_back(TrackerSenRelations::RelationTargetOrSelf(ref));
+	}
+	if (files.empty())
+		return B_BAD_VALUE;
+
+	// the server is asked for the folders of the Libraries: not in the thread of the window
+	std::thread([files]() {
+		std::vector<node_ref> opened;		// (a folder is opened once, with the first of its files selected)
+		for (const entry_ref& file : files) {
+			const entry_ref location = LocationToReveal(file);
+			BEntry entry(&location), parent;
+			entry_ref folder;
+			node_ref node, folderNode;
+			if (entry.GetNodeRef(&node) != B_OK || entry.GetParent(&parent) != B_OK || parent.GetRef(&folder) != B_OK || parent.GetNodeRef(&folderNode) != B_OK)
+				continue;
+			if (std::find(opened.begin(), opened.end(), folderNode) != opened.end())
+				continue;
+			opened.push_back(folderNode);
+			BMessage open(B_REFS_RECEIVED);
+			open.AddRef("refs", &folder);
+			open.AddData("nodeRefToSelect", B_RAW_TYPE, &node, sizeof(node_ref));
+			be_app->PostMessage(&open);
+		}
+	}).detach();
+	return B_OK;
 }
 
 
