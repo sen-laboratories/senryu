@@ -652,10 +652,14 @@ void
 BPoseView::SetupDefaultColumnsIfNeeded()
 {
 	// in case there were errors getting some columns
-	if (CountColumns() != 0)
+	if (CountColumns() != 0) {
+		// SEN: a folder of a Library that was never given other columns than the stock ones shows what it holds
+		if (HasStockColumns())
+			SetupLibraryColumns();
 		return;
+	}
 
-	if (!SetupRelationColumns()) {
+	if (!SetupRelationColumns() && !SetupLibraryColumns()) {
 		AddColumn(new BColumn(B_TRANSLATE("Name"), 145,
 			B_ALIGN_LEFT, kAttrStatName, B_STRING_TYPE, true, true));
 		AddColumn(new BColumn(B_TRANSLATE("Size"), 80,
@@ -6228,6 +6232,10 @@ BPoseView::AttributeChanged(const BMessage* message)
 		attrName = NULL;
 
 	Model* targetModel = TargetModel();
+	// SEN: the title of a relation folder is an attribute of it, which follows its source (RelationFolders::FollowSource())
+	if (targetModel != NULL && *targetModel->NodeRef() == itemNode && attrName != NULL && strcmp(attrName, sen::attr::kFolderName) == 0)
+		ContainerWindow()->UpdateTitle();
+
 	if (ContainerWindow()->ShouldHaveDraggableFolderIcon() && targetModel != NULL
 		&& *targetModel->NodeRef() == itemNode && targetModel->IsNodeOpen()
 		&& targetModel->AttrChanged(attrName)) {

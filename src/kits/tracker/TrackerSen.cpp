@@ -22,6 +22,7 @@
 
 #include "Commands.h"
 #include "FSUtils.h"
+#include "OpenRelationsRequest.h"
 #include "TrackerSenRelations.h"
 
 #include <sen/Sen.h>
@@ -117,7 +118,9 @@ TTracker::HandleSenMessage(BMessage* message)
 		if (result == B_OK) {
 			BString viewId;
 			TrackerSenRelations::ViewId(source, relationType.String(), &viewId);
-			result = TrackerSenRelations::MaterializeType(source, viewId.String(), relationType.String(), &typeDir);
+			result = TrackerSenRelations::MaterializeFilesWith(source, viewId.String(), relationType.String(), &typeDir);
+			if (result == B_NOT_SUPPORTED)
+				result = TrackerSenRelations::MaterializeType(source, viewId.String(), relationType.String(), &typeDir);
 		}
 		if (result == B_OK) {
 			BMessage* open = new BMessage(B_REFS_RECEIVED);
@@ -205,9 +208,17 @@ TTracker::HandleSenMessage(BMessage* message)
 				return true;	// abort
 			}
 
+			// with Shift a target of the menu is shown in its folder instead of being opened, whatever the relation is
+			const bool reveal = (modifiers() & B_SHIFT_KEY) != 0;
+
 			// a pending item of a lazy relation (a cited work that is no entity yet): its entity is made and opened (the source is the file of the menu)
 			if (message->GetBool(TrackerSenRelations::kPendingItem, false)) {
-				TrackerSenRelations::OpenItemAsEntity(srcRef, relationType.String(), relationProperties);
+				TrackerSenRelations::OpenItemAsEntity(srcRef, relationType.String(), relationProperties, reveal);
+				return true;
+			}
+
+			if (reveal && message->GetBool(TrackerSenRelations::kTargetItem, false)) {
+				RevealFiles(std::vector<entry_ref>(1, srcRef));
 				return true;
 			}
 
@@ -962,6 +973,10 @@ TTracker::PrepareRelationTargetFolder(BMessage *message, entry_ref* relationDirR
 		return B_NAME_NOT_FOUND;
 	}
 
+	// the item of the targets of one type, in the menu of the relation
+	if (message->HasString(TrackerSenRelations::kTypeGroup))
+		return TrackerSenRelations::MaterializeTypeGroup(srcRef, relationType, relationConf, *message, relationDirRef);
+
 	const char* relationName = relationConf.GetString(sen::key::kRelationName);
 	// (a relation that says that it is a self relation, but that the menu "Open related" listed from the answer of the server, as Composition, is shown as that list)
 	bool isSelf    = relationConf.GetBool(sen::conf::kSelf)
@@ -1096,6 +1111,10 @@ TTracker::PrepareRelationTargetFolder(BMessage *message, entry_ref* relationDirR
 		PRINT(("could not create relation target folder: %s\n", strerror(result)));
 		return result;
 	}
+
+	node_ref folderNode;
+	if (BEntry(relationDirRef).GetNodeRef(&folderNode) == B_OK)
+		RelationFolders::Instance().FollowSource(folderNode, *relationDirRef, srcRef);
 
 	// reusable optionally recursive part
 	result = TrackerSenRelations::WriteTargetRelations(&relations, &relationConf, NULL, relationDirRef);

@@ -9,6 +9,7 @@
 #include <Autolock.h>
 #include <Debug.h>
 #include <Directory.h>
+#include <Entry.h>
 #include <File.h>
 #include <Messenger.h>
 #include <NodeMonitor.h>
@@ -47,6 +48,22 @@ IsIdentityAttribute(const char* name)
 		|| strcmp(name, sen::key::kRelationId) == 0
 		|| strcmp(name, sen::key::kTargetMissing) == 0
 		|| strcmp(name, sen::attr::kTo) == 0;
+}
+
+/**
+ * The source of a folder or entry as it is called now: one that was renamed since (an enrichment names a paper after its title) is found by its SEN:ID.
+ */
+entry_ref
+CurrentSource(const entry_ref& source, const BString& sourceId)
+{
+	if (BEntry(&source).Exists() || sourceId.IsEmpty())
+		return source;
+	BMessage ask(sen::cmd::kQueryRefForId), reply;
+	ask.AddString(sen::attr::kId, sourceId);
+	entry_ref found;
+	if (BMessenger(sen::kServerSignature).SendMessage(&ask, &reply, kServerTimeout, kServerTimeout) == B_OK && reply.FindRef("ref", &found) == B_OK)
+		return found;
+	return source;
 }
 
 /**
@@ -105,6 +122,8 @@ public:
 				int64 from = 0, to = 0;
 				message->FindInt64("from directory", &from);
 				message->FindInt64("to directory", &to);
+				const entry_ref renamed(node.device, (ino_t) to, message->GetString("name", ""));
+				fFolders->SourceChanged(node, &renamed);
 				if (from == to) {
 					fFolders->EntryRenamed(node, message->GetString("name", ""));
 				} else {
@@ -115,8 +134,13 @@ public:
 			}
 
 			case B_ATTR_CHANGED:
-				fFolders->AttributesChanged(node, message->GetString("attr", NULL));
+			{
+				const char* attribute = message->GetString("attr", NULL);
+				if (attribute != NULL && (strcmp(attribute, "dc:title") == 0 || strcmp(attribute, "META:S:DESC") == 0))
+					fFolders->SourceChanged(node, NULL);
+				fFolders->AttributesChanged(node, attribute);
 				break;
+			}
 		}
 	}
 
@@ -149,6 +173,72 @@ RelationFolders::RegisterFolder(const FolderInfo& folder)
 		fFolders[folder.node] = folder;
 	}
 	StartWatching(folder.node);
+	if (!folder.common && folder.sourceRef.name != NULL)
+		FollowSource(folder.node, folder.ref, folder.sourceRef);
+}
+
+
+void
+RelationFolders::FollowSource(const node_ref& folder, const entry_ref& folderRef, const entry_ref& source)
+{
+	BNode node(&source);
+	node_ref sourceNode;
+	if (node.InitCheck() != B_OK || node.GetNodeRef(&sourceNode) != B_OK)
+		return;
+	const TitledFolder titled = {folder, folderRef, source, TrackerSenRelations::DisplayNameOf(source)};
+
+	BAutolock lock(fLock);
+	_StopFollowing(folder);
+	if (fWatcher == NULL) {
+		fWatcher = new Watcher(this);
+		fWatcher->Run();
+	}
+	if (fTitled.count(sourceNode) == 0 && watch_node(&sourceNode, B_WATCH_NAME | B_WATCH_ATTR, BMessenger(fWatcher)) != B_OK)
+		return;
+	fTitled.insert(std::make_pair(sourceNode, titled));
+}
+
+
+void
+RelationFolders::SourceChanged(const node_ref& source, const entry_ref* renamedTo)
+{
+	BAutolock lock(fLock);
+	auto range = fTitled.equal_range(source);
+	for (auto each = range.first; each != range.second; ++each) {
+		TitledFolder& titled = each->second;
+		if (renamedTo != NULL)
+			titled.source = *renamedTo;
+		const BString name = TrackerSenRelations::DisplayNameOf(titled.source);
+		if (name == titled.name)
+			continue;
+		BNode folder(&titled.ref);
+		BString title;
+		if (folder.ReadAttrString(sen::attr::kFolderName, &title) == B_OK) {
+			// the old name stands at the start ("x → Citation relations") or at the end ("All relations of x")
+			if (title.StartsWith(titled.name))
+				title.Remove(0, titled.name.Length()).Prepend(name);
+			else if (title.EndsWith(titled.name))
+				title.Truncate(title.Length() - titled.name.Length()).Append(name);
+			folder.WriteAttrString(sen::attr::kFolderName, &title);
+		}
+		titled.name = name;
+	}
+}
+
+
+void
+RelationFolders::_StopFollowing(const node_ref& folder)
+{
+	for (auto each = fTitled.begin(); each != fTitled.end();) {
+		if (!(each->second.folder == folder)) {
+			++each;
+			continue;
+		}
+		const node_ref source = each->first;
+		each = fTitled.erase(each);
+		if (fTitled.count(source) == 0 && fWatched.find(source) == fWatched.end() && fWatcher != NULL)
+			watch_node(&source, B_STOP_WATCHING, BMessenger(fWatcher));
+	}
 }
 
 
@@ -196,13 +286,13 @@ RelationFolders::FolderOpened(const node_ref& folder, const entry_ref& ref)
 				}
 			}
 			if (known) {
-				TrackerSenRelations::FetchInto(adoptedInfo.sourceRef, adoptedInfo.viewId.String(), adoptedInfo.relationType.String(), adoptedInfo.relationConfig,
+				TrackerSenRelations::FetchInto(CurrentSource(adoptedInfo.sourceRef, adoptedInfo.sourceId), adoptedInfo.viewId.String(), adoptedInfo.relationType.String(), adoptedInfo.relationConfig,
 					adoptedInfo.sourceId.String(), adoptedInfo.ref);
 			}
 		}).detach();
 		return;
 	}
-	TrackerSenRelations::FetchInto(info.sourceRef, info.viewId.String(), info.relationType.String(), info.relationConfig, info.sourceId.String(), info.ref);
+	TrackerSenRelations::FetchInto(CurrentSource(info.sourceRef, info.sourceId), info.viewId.String(), info.relationType.String(), info.relationConfig, info.sourceId.String(), info.ref);
 }
 
 
@@ -337,6 +427,7 @@ RelationFolders::Forget(const node_ref& folder)
 	}
 	fFetchWatchers.erase(folder);
 	fAdopting.erase(folder);
+	_StopFollowing(folder);
 }
 
 
@@ -348,6 +439,11 @@ RelationFolders::Clear()
 		for (auto& watched : fWatched)
 			watch_node(&watched.first, B_STOP_WATCHING, BMessenger(fWatcher));
 	}
+	if (fWatcher != NULL) {
+		for (auto& titled : fTitled)
+			watch_node(&titled.first, B_STOP_WATCHING, BMessenger(fWatcher));
+	}
+	fTitled.clear();
 	fWatched.clear();
 	fFolders.clear();
 	fFiles.clear();
@@ -425,6 +521,7 @@ RelationFolders::EntryRemoved(const node_ref& file)
 		fFiles.erase(found);
 	}
 
+	info.sourceRef = CurrentSource(info.sourceRef, info.sourceId);
 	BMessage remove(sen::cmd::kRelationRemove);
 	remove.AddRef(sen::key::kSourceRef, &info.sourceRef);
 	remove.AddString(sen::key::kRelationType, info.relationType);
@@ -548,6 +645,7 @@ RelationFolders::AttributesChanged(const node_ref& file, const char* attribute)
 	if (ReadProperties(info.ref, &properties) != B_OK)
 		return true;
 
+	info.sourceRef = CurrentSource(info.sourceRef, info.sourceId);
 	BMessage update(sen::cmd::kRelationUpdate);
 	update.AddRef(sen::key::kSourceRef, &info.sourceRef);
 	update.AddString(sen::key::kRelationType, info.relationType);
@@ -565,10 +663,11 @@ RelationFolders::AttributesChanged(const node_ref& file, const char* attribute)
 status_t
 RelationFolders::AddRelation(const FolderInfo& folder, const entry_ref& target, bool reverse)
 {
+	const entry_ref sourceRef = CurrentSource(folder.sourceRef, folder.sourceId);
 	BMessage add(sen::cmd::kRelationAdd);
-	add.AddRef(sen::key::kSourceRef, reverse ? &target : &folder.sourceRef);
+	add.AddRef(sen::key::kSourceRef, reverse ? &target : &sourceRef);
 	add.AddString(sen::key::kRelationType, folder.relationType);
-	add.AddRef(sen::key::kTargetRef, reverse ? &folder.sourceRef : &target);
+	add.AddRef(sen::key::kTargetRef, reverse ? &sourceRef : &target);
 
 	BMessage reply;
 	status_t status = Send(&add, &reply);
@@ -601,7 +700,7 @@ RelationFolders::AddRelation(const FolderInfo& folder, const entry_ref& target, 
 	config.RemoveName(sen::key::kSourceId);
 	config.AddString(sen::key::kSourceId, folder.sourceId);
 	config.RemoveName(sen::key::kSourceRef);
-	config.AddRef(sen::key::kSourceRef, &folder.sourceRef);
+	config.AddRef(sen::key::kSourceRef, &sourceRef);
 	config.RemoveName(sen::key::kRelationType);
 	config.AddString(sen::key::kRelationType, folder.relationType);
 
@@ -613,8 +712,9 @@ RelationFolders::AddRelation(const FolderInfo& folder, const entry_ref& target, 
 status_t
 RelationFolders::MoveRelation(const FileInfo& info, const FolderInfo& to, const node_ref& fileNode)
 {
+	const entry_ref sourceRef = CurrentSource(info.sourceRef, info.sourceId);
 	BMessage update(sen::cmd::kRelationUpdate);
-	update.AddRef(sen::key::kSourceRef, &info.sourceRef);
+	update.AddRef(sen::key::kSourceRef, &sourceRef);
 	update.AddString(sen::key::kRelationType, info.relationType);
 	update.AddString(sen::key::kTargetId, info.targetId);
 	if (!info.relationId.IsEmpty())
@@ -695,6 +795,7 @@ RelationFolders::HandleDrop(const BMessage& drop, const node_ref& folderNode)
 			continue;
 
 		FolderInfo target(folder);
+		target.sourceRef = CurrentSource(target.sourceRef, target.sourceId);
 
 		// dropped on the top level: a generic relation to the file, in the folder of that type
 		if (target.relationType.IsEmpty()) {

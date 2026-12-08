@@ -43,3 +43,6 @@ status_t RequestOpenRelationsOf(uint32 what, const std::vector<entry_ref>& sourc
 
 /** Opens the folder of all relations of a file in the file manager (the same as "Open related..."): used by the question before a file is deleted. */
 void ShowRelationsInTracker(const entry_ref& source);
+
+/** shows each of the files in its folder with it selected; an entity where it is in a Library (see "Reveal location") */
+void RevealFiles(const std::vector<entry_ref>& files);

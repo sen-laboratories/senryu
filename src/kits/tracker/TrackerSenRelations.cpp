@@ -51,6 +51,7 @@
 #include "Attributes.h"
 #include "MimeTypes.h"
 #include "TrackerSenRelations.h"
+#include "OpenRelationsRequest.h"
 #include "RelationFolders.h"
 #include "TrackerSenLog.h"
 
@@ -978,7 +979,8 @@ TrackerSenRelations::IsMaterialisableItem(const entry_ref& ref, BString* entityT
 	bool found = false;
 	if (mime.ReadAttr(sen::attr::kRelationConfig, B_MESSAGE_TYPE, 0, buffer, info.size) == info.size && config.Unflatten(buffer) == B_OK) {
 		BString materialiseAs;
-		if (config.FindString(sen::conf::kMaterialiseAs, &materialiseAs) == B_OK && !materialiseAs.IsEmpty()) {
+		// (of a lazy relation, the citations, an entry is the entity or the file itself: only what is pending is not, and that is no entry of a folder)
+		if (config.FindString(sen::conf::kMaterialiseAs, &materialiseAs) == B_OK && !materialiseAs.IsEmpty() && !config.GetBool(sen::conf::kLazy, false)) {
 			if (entityType != NULL)
 				*entityType = materialiseAs;
 			found = true;
@@ -1070,6 +1072,7 @@ struct ItemToOpen {
 	entry_ref	source;
 	BString		relationType;
 	BMessage	properties;
+	bool		reveal;
 };
 
 int32
@@ -1092,10 +1095,14 @@ OpenItemThread(void* data)
 		BMessage target;
 		entry_ref entity;
 		if (result == B_OK && reply.FindMessage(sensei::key::kTargets, 0, &target) == B_OK && target.FindRef(sen::key::kTargetRef, &entity) == B_OK) {
-			// (as any file that is opened: with the default application of its type)
-			BMessage* open = new BMessage(B_REFS_RECEIVED);
-			open->AddRef("refs", &entity);
-			be_app_messenger.SendMessage(open);
+			if (item->reveal)
+				RevealFiles(std::vector<entry_ref>(1, entity));
+			else {
+				// (as any file that is opened: with the default application of its type)
+				BMessage* open = new BMessage(B_REFS_RECEIVED);
+				open->AddRef("refs", &entity);
+				be_app_messenger.SendMessage(open);
+			}
 		} else
 			ERROR("the SEN server could not make the entity of an item of %s: %s\n", item->relationType.String(), strerror(result));
 	}
@@ -1107,12 +1114,13 @@ OpenItemThread(void* data)
 
 
 void
-TrackerSenRelations::OpenItemAsEntity(const entry_ref& source, const char* relationType, const BMessage& properties)
+TrackerSenRelations::OpenItemAsEntity(const entry_ref& source, const char* relationType, const BMessage& properties, bool reveal)
 {
 	ItemToOpen* item = new ItemToOpen();
 	item->source = source;
 	item->relationType = relationType;
 	item->properties = properties;
+	item->reveal = reveal;
 	// (the id of the item as the files of the items have it, which is what the plugin gives back with the entity)
 	if (!item->properties.HasString(sen::key::kItemId) && item->properties.HasString(sensei::key::kItemId))
 		item->properties.AddString(sen::key::kItemId, item->properties.GetString(sensei::key::kItemId, ""));
@@ -1755,10 +1763,8 @@ TrackerSenRelations::RelationsToList(const BMessage& relations, const BMessage& 
 
 
 /**
- * What has a classification (a label, a topic, a context...): the files that list it as a target of an association. People expect these files themselves,
- * as a query shows them (with their own icons and columns), not placeholders of the relations: so the "folder" of the association of a classification is a
- * query for the ID of the classification, titled "Files with Label "Homework"". The query file is in the folder of the view, like the folders of the
- * other relations. Opening it shows the files.
+ * The files that have a classification (a label, a topic...) as a query for its ID, titled "Files with Label "Homework"": for the SEN server, when a classification is
+ * chosen in one of its menus. The menu "Open related" of a classification opens the folder of the relation, as for any other file.
  */
 static status_t
 MakeFilesWithQuery(const entry_ref& source, const char* viewId, entry_ref* queryRef)
@@ -2045,6 +2051,8 @@ TrackerSenRelations::MaterializeAll(const entry_ref& sourceRef, const char* view
 
 	// like the folder of all types: files that are dropped on it become generic relations (not in the folder of a group: they would not belong to it)
 	RelationFolders::FolderInfo folder;
+	if (ofGroup && folderEntry.GetNodeRef(&folder.node) == B_OK)
+		RelationFolders::Instance().FollowSource(folder.node, *folderRef, sourceRef);
 	if (!ofGroup && folderEntry.GetNodeRef(&folder.node) == B_OK) {
 		folder.ref = *folderRef;
 		folder.sourceRef = sourceRef;
@@ -2298,7 +2306,12 @@ TrackerSenRelations::MaterializeLater(const entry_ref& sourceRef, const char* vi
 	status_t result = CreateRelationDirectory(viewId, sourceId.String(), DisplayNameOf(sourceRef).String(), relationType, &relationConfig, typeDirRef);
 	if (result != B_OK)
 		return result;
-	RegisterTypeFolder(sourceRef, viewId, relationType, relationConfig, sourceId.String(), *typeDirRef, true);
+	// (chosen again while the answer is on its way: the same folder, which is not asked for twice)
+	node_ref folderNode;
+	if (BEntry(typeDirRef).GetNodeRef(&folderNode) == B_OK && RelationFolders::Instance().IsFetching(folderNode))
+		return B_OK;
+	// (only a dynamic relation is asked again at a later opening: what is stored is in the folder)
+	RegisterTypeFolder(sourceRef, viewId, relationType, relationConfig, sourceId.String(), *typeDirRef, relationConfig.GetBool(sen::conf::kDynamic, false));
 
 	// the folder opens at once and says that the relations are on their way; they appear in it as the answer comes (and it asks again when it is opened later, after the cache time)
 	FetchInto(sourceRef, viewId, relationType, relationConfig, sourceId.String(), *typeDirRef);
@@ -2343,11 +2356,11 @@ TrackerSenRelations::FetchInto(const entry_ref& sourceRef, const char* viewId, c
 		BDirectory folder(&folderRef);
 		if (result == B_OK) {
 			// the folder shows what the plugin finds now: what an earlier fetch left goes when the new answer is in (the files of a dynamic relation are not registered as
-			// stored ones, so taking them away removes no relation)
+			// stored ones, so taking them away removes no relation; those of a stored one stay)
 			std::vector<BString> older;
 			BEntry entry;
 			BPath path;
-			while (folder.GetNextEntry(&entry) == B_OK) {
+			while (relationConfig.GetBool(sen::conf::kDynamic, false) && folder.GetNextEntry(&entry) == B_OK) {
 				if (entry.GetPath(&path) == B_OK)
 					older.push_back(path.Path());
 			}
@@ -2355,7 +2368,9 @@ TrackerSenRelations::FetchInto(const entry_ref& sourceRef, const char* viewId, c
 				std::filesystem::remove_all(std::filesystem::path(each.String()));
 
 			entry_ref typeDir(folderRef);
-			result = FillTypeFolder(reply, sourceRef, viewIdCopy.String(), typeCopy.String(), relationConfig, sourceIdCopy.String(), &typeDir);
+			// (a source that had no SEN:ID got one with the answer)
+			const char* answeredId = reply.GetString(sen::key::kSourceId, "");
+			result = FillTypeFolder(reply, sourceRef, viewIdCopy.String(), typeCopy.String(), relationConfig, answeredId[0] != '\0' ? answeredId : sourceIdCopy.String(), &typeDir);
 		}
 		if (result != B_OK) {
 			ERROR("could not get the relations of type %s from the SEN server: %s\n", typeCopy.String(), strerror(result));
@@ -2371,27 +2386,66 @@ TrackerSenRelations::FetchInto(const entry_ref& sourceRef, const char* viewId, c
 
 
 status_t
+TrackerSenRelations::MaterializeFilesWith(const entry_ref& source, const char* viewId, const char* relationType, entry_ref* queryRef)
+{
+	BNode node(&source);
+	char type[B_MIME_TYPE_LENGTH];
+	if (strcmp(relationType, sen::mime::kAssociationRelation) != 0 || BNodeInfo(&node).GetType(type) != B_OK
+			|| !BString(type).StartsWith(sen::mime::kClassificationPrefix))
+		return B_NOT_SUPPORTED;
+	return MakeFilesWithQuery(source, viewId, queryRef);
+}
+
+
+status_t
+TrackerSenRelations::MaterializeTypeGroup(const entry_ref& source, const char* relationType, const BMessage& relationConfig, const BMessage& menuItem,
+	entry_ref* folderRef)
+{
+	const char* group = menuItem.GetString(kTypeGroup, "");
+	BString viewPath(relationType);
+	viewPath << "/" << group;
+	BString viewId;
+	ViewId(source, viewPath.String(), &viewId);
+
+	// the menu has the part of its answer that is of this type: the folder is made of it, and says which part it is
+	BMessage relations, idToRef, idToName;
+	if (menuItem.FindMessage(sen::key::kRelations, &relations) != B_OK || menuItem.FindMessage(sen::key::kIdToRefMap, &idToRef) != B_OK)
+		return B_BAD_VALUE;
+	menuItem.FindMessage(sen::key::kIdToNameMap, &idToName);
+
+	BMessage config(relationConfig);
+	BString label(relationConfig.GetString(sen::key::kRelationName, relationType));
+	label << ": " << group;
+	config.RemoveName(sen::key::kRelationLabel);
+	config.AddString(sen::key::kRelationLabel, label);
+	BMessage configs, answer;
+	configs.AddMessage(relationType, &config);
+	answer.AddMessage(sen::key::kRelations, &relations);
+	answer.AddMessage(sen::key::kIdToRefMap, &idToRef);
+	answer.AddMessage(sen::key::kIdToNameMap, &idToName);
+	answer.AddMessage(sen::key::kRelationConfigMap, &configs);
+	answer.AddString(sen::key::kSourceId, menuItem.GetString(sen::key::kSourceId, ""));
+	answer.AddInt32(sen::key::kResult, B_OK);
+	return MaterializeType(source, viewId.String(), relationType, folderRef, &answer);
+}
+
+
+status_t
 TrackerSenRelations::MaterializeType(const entry_ref& sourceRef, const char* viewId, const char* relationType,
 	entry_ref* typeDirRef, const BMessage* answer)
 {
-	if (strcmp(relationType, sen::mime::kAssociationRelation) == 0) {
-		BNode source(&sourceRef);
-		char sourceType[B_MIME_TYPE_LENGTH];
-		if (BNodeInfo(&source).GetType(sourceType) == B_OK && BString(sourceType).StartsWith(sen::mime::kClassificationPrefix))
-			return MakeFilesWithQuery(sourceRef, viewId, typeDirRef);
-	}
-
 	// the answer that the menu got is the one that the folder shows (asking again would ask a service on the internet again, for a remote relation)
 	BMessage reply;
 	status_t result = B_OK;
 	if (answer != NULL) {
 		reply = *answer;
 	} else {
-		// A relation that a plugin works out (dynamic) can take long, a web service: the config is asked first (it is answered at once), the folder is made and
-		// opened, and the relations are fetched meanwhile and added to it.
+		// A relation that takes a plugin (dynamic, or lazy: the citations of a paper) can take long, a web service: the config is asked first (it is answered at once), the folder is
+		// made and opened, and the relations are fetched meanwhile and added to it. This is also what a click does while the menu is still "Fetching relations...".
 		BMessage configReply, configs, config;
 		if (AskServerForType(sourceRef, relationType, true, &configReply) == B_OK && configReply.FindMessage(sen::key::kRelationConfigMap, &configs) == B_OK
-				&& configs.FindMessage(relationType, &config) == B_OK && config.GetBool(sen::conf::kDynamic, false) && !config.GetBool(sen::conf::kSelf, false))
+				&& configs.FindMessage(relationType, &config) == B_OK && (config.GetBool(sen::conf::kDynamic, false) || config.GetBool(sen::conf::kLazy, false))
+				&& !config.GetBool(sen::conf::kSelf, false))
 			return MaterializeLater(sourceRef, viewId, relationType, config, configReply.GetString(sen::key::kSourceId, ""), typeDirRef);
 		result = AskServerForType(sourceRef, relationType, false, &reply);
 	}

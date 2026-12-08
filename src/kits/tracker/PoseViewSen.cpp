@@ -187,7 +187,7 @@ BPoseView::ColumnDescription(const BColumn* column) const
 
 /** the columns for the attributes of an attribute info that are meant to be displayed (and not there yet) */
 void
-BPoseView::AddColumnsOfAttributeInfo(const BMessage& info)
+BPoseView::AddColumnsOfAttributeInfo(const BMessage& info, bool withoutTitle)
 {
 	const char* publicName;
 	for (int32 index = 0; info.FindString("attr:public_name", index, &publicName) == B_OK; index++) {
@@ -202,11 +202,118 @@ BPoseView::AddColumnsOfAttributeInfo(const BMessage& info)
 				|| info.FindInt32("attr:alignment", index, &align) != B_OK
 				|| ColumnFor(AttrHashString(attrName, (uint32)type)) != NULL)
 			continue;
+		// (a file that is named after what it is: the name says the title already)
+		if (withoutTitle && (strcmp(attrName, "dc:title") == 0 || strcmp(attrName, "foaf:name") == 0 || strcmp(attrName, "META:name") == 0))
+			continue;
 
 		const char* displayAs = NULL;
 		info.FindString("attr:display_as", index, &displayAs);
 		AddColumn(new BColumn(publicName, width, (alignment)align, attrName, type, displayAs, false, editable));
 	}
+}
+
+
+/** whether the folder is one of a Library (the folder of the references, of the publications...) of any context */
+static bool
+IsFolderOfALibrary(const entry_ref& folder)
+{
+	BEntry entry(&folder), parent;
+	node_ref parentNode;
+	if (entry.GetParent(&parent) != B_OK || parent.GetNodeRef(&parentNode) != B_OK)
+		return false;
+	std::vector<std::string> names;
+	std::string current;
+	sen::contexts::List(&names, &current);
+	for (const std::string& name : names) {
+		BString path;
+		if (sen::library::PathFor(NULL, &path, name.c_str()) != B_OK)
+			continue;
+		BDirectory library(path.String());
+		node_ref libraryNode;
+		if (library.InitCheck() == B_OK && library.GetNodeRef(&libraryNode) == B_OK && libraryNode == parentNode)
+			return true;
+	}
+	return false;
+}
+
+
+/** Whether the folder holds the classifications of one type in a context (contexts/<name>/classifications/<type>: the Labels, the Collections), and which. */
+static bool
+IsClassificationFolder(const entry_ref& folder, BString* type)
+{
+	BPath path(&folder), classifications, contexts;
+	if (path.InitCheck() != B_OK || path.GetParent(&classifications) != B_OK || strcmp(classifications.Leaf(), sen::config::kClassificationsDir) != 0)
+		return false;
+	BPath context;
+	if (classifications.GetParent(&context) != B_OK || context.GetParent(&contexts) != B_OK || strcmp(contexts.Leaf(), sen::config::kContextsDir) != 0)
+		return false;
+	*type = sen::mime::kClassificationPrefix;
+	*type << path.Leaf();
+	return true;
+}
+
+
+bool
+BPoseView::SetupLibraryColumns()
+{
+	if (TargetModel() == NULL || !TargetModel()->IsDirectory())
+		return false;
+
+	// the classifications have their attributes from their type and from what all of them have (the supertype), also when there is none yet
+	BString classification;
+	if (IsClassificationFolder(*TargetModel()->EntryRef(), &classification)) {
+		BMessage common, own;
+		BMimeType(sen::mime::kClassificationSupertype).GetAttrInfo(&common);
+		BMimeType(classification.String()).GetAttrInfo(&own);
+		fColumnList->MakeEmpty();
+		if (fTitleView != NULL)
+			fTitleView->Reset();
+		AddColumn(new BColumn(B_TRANSLATE("Name"), 280, B_ALIGN_LEFT, kAttrStatName, B_STRING_TYPE, true, true));
+		AddColumnsOfAttributeInfo(common, true);
+		AddColumnsOfAttributeInfo(own, true);
+		return true;
+	}
+
+	// what the folder holds: the entities, or the documents of one semantic type. Files that say neither (the Markdown file of an abstract) do not count, a mix of
+	// types has no columns of its own. A look at some of the files is enough, and the server is only asked about a folder that has such files at all.
+	BString shown;
+	BDirectory folder(TargetModel()->EntryRef());
+	entry_ref ref;
+	for (int32 seen = 0; seen < 50 && folder.GetNextRef(&ref) == B_OK; seen++) {
+		BNode node(&ref);
+		char technical[B_MIME_TYPE_LENGTH] = "";
+		if (node.InitCheck() != B_OK || node.IsDirectory() || BNodeInfo(&node).GetType(technical) != B_OK)
+			continue;
+		BString type(technical);
+		if (type.StartsWith(sen::mime::kRelationPrefix))
+			return false;
+		if (!type.StartsWith("entity/") && type != "application/x-person"
+				&& (node.ReadAttrString("META:TYPE", &type) != B_OK || type.IsEmpty()))
+			continue;
+		if (shown.IsEmpty())
+			shown = type;
+		else if (shown != type)
+			return false;
+	}
+	BMessage info;
+	if (shown.IsEmpty() || BMimeType(shown.String()).GetAttrInfo(&info) != B_OK || !IsFolderOfALibrary(*TargetModel()->EntryRef()))
+		return false;
+
+	fColumnList->MakeEmpty();
+	if (fTitleView != NULL)
+		fTitleView->Reset();
+	AddColumn(new BColumn(B_TRANSLATE("Name"), 280, B_ALIGN_LEFT, kAttrStatName, B_STRING_TYPE, true, true));
+	// (no size and no date of change: entities are empty files, what they are is in their attributes)
+	AddColumnsOfAttributeInfo(info, true);
+	return true;
+}
+
+
+bool
+BPoseView::HasStockColumns() const
+{
+	return CountColumns() == 3 && ColumnFor(AttrHashString(kAttrStatName, B_STRING_TYPE)) != NULL
+		&& ColumnFor(AttrHashString(kAttrStatSize, B_OFF_T_TYPE)) != NULL && ColumnFor(AttrHashString(kAttrStatModified, B_TIME_TYPE)) != NULL;
 }
 
 
@@ -549,6 +656,57 @@ LocationToReveal(const entry_ref& file)
 }
 
 
+/** opens the folder of each of the files with it selected; a folder is opened once, with the first of its files selected */
+static void
+ShowInFolders(const std::vector<entry_ref>& files)
+{
+	std::vector<node_ref> opened;
+	for (const entry_ref& file : files) {
+		BEntry entry(&file), parent;
+		entry_ref folder;
+		node_ref node, folderNode;
+		if (entry.GetNodeRef(&node) != B_OK || entry.GetParent(&parent) != B_OK || parent.GetRef(&folder) != B_OK || parent.GetNodeRef(&folderNode) != B_OK)
+			continue;
+		if (std::find(opened.begin(), opened.end(), folderNode) != opened.end())
+			continue;
+		opened.push_back(folderNode);
+		BMessage open(B_REFS_RECEIVED);
+		open.AddRef("refs", &folder);
+		open.AddData("nodeRefToSelect", B_RAW_TYPE, &node, sizeof(node_ref));
+		be_app->PostMessage(&open);
+	}
+}
+
+
+bool
+BPoseView::CanRevealSelection() const
+{
+	node_ref shown;
+	if (TargetModel() != NULL)
+		shown = *TargetModel()->NodeRef();
+
+	// (only a few are looked at: a menu must be quick, also for everything selected)
+	for (int32 index = 0; index < CountSelected() && index < 8; index++) {
+		const entry_ref* ref = fSelectionList->ItemAt(index)->TargetModel()->ResolveIfLink()->EntryRef();
+		const entry_ref file = TrackerSenRelations::RelationTargetOrSelf(ref);
+		if (file != *ref)
+			return true;		// (an entry of a relation: its target is somewhere else)
+		if (!TrackerSenRelations::IsEntityFile(file))
+			continue;
+		BEntry entry(&file), parent;
+		node_ref parentNode;
+		if (entry.GetParent(&parent) != B_OK || parent.GetNodeRef(&parentNode) != B_OK)
+			continue;
+		if (parentNode != shown)
+			return true;		// (a list of a query)
+		const entry_ref location = LocationToReveal(file);
+		if (location != file)
+			return true;		// (it is in a Library, too)
+	}
+	return false;
+}
+
+
 status_t
 BPoseView::RevealSelectionLocation()
 {
@@ -560,26 +718,43 @@ BPoseView::RevealSelectionLocation()
 	if (files.empty())
 		return B_BAD_VALUE;
 
-	// the server is asked for the folders of the Libraries: not in the thread of the window
-	std::thread([files]() {
-		std::vector<node_ref> opened;		// (a folder is opened once, with the first of its files selected)
-		for (const entry_ref& file : files) {
-			const entry_ref location = LocationToReveal(file);
-			BEntry entry(&location), parent;
-			entry_ref folder;
-			node_ref node, folderNode;
-			if (entry.GetNodeRef(&node) != B_OK || entry.GetParent(&parent) != B_OK || parent.GetRef(&folder) != B_OK || parent.GetNodeRef(&folderNode) != B_OK)
-				continue;
-			if (std::find(opened.begin(), opened.end(), folderNode) != opened.end())
-				continue;
-			opened.push_back(folderNode);
-			BMessage open(B_REFS_RECEIVED);
-			open.AddRef("refs", &folder);
-			open.AddData("nodeRefToSelect", B_RAW_TYPE, &node, sizeof(node_ref));
-			be_app->PostMessage(&open);
-		}
-	}).detach();
+	RevealFiles(files);
 	return B_OK;
+}
+
+
+void
+RevealFiles(const std::vector<entry_ref>& files)
+{
+	// the server is asked for the folders of the Libraries: not in the thread of the caller
+	std::thread([files]() {
+		std::vector<entry_ref> locations;
+		for (const entry_ref& file : files)
+			locations.push_back(LocationToReveal(file));
+		ShowInFolders(locations);
+	}).detach();
+}
+
+
+/** a file of a relation: it stands for its target, there is nothing of its own to look up */
+static bool
+IsRelationFile(const entry_ref& ref)
+{
+	BNode node(&ref);
+	char type[B_MIME_TYPE_LENGTH] = "";
+	return node.InitCheck() == B_OK && !node.IsDirectory() && BNodeInfo(&node).GetType(type) == B_OK
+		&& strncmp(type, sen::mime::kRelationPrefix, strlen(sen::mime::kRelationPrefix)) == 0;
+}
+
+
+bool
+BPoseView::SelectionHasRelationFiles() const
+{
+	for (int32 index = 0; index < CountSelected(); index++) {
+		if (IsRelationFile(*fSelectionList->ItemAt(index)->TargetModel()->EntryRef()))
+			return true;
+	}
+	return false;
 }
 
 
@@ -796,8 +971,13 @@ BPoseView::EnrichRefsFromSelection(bool wipe) {
 	// must not be asked for several files at once).
 	BMessage request(sen::cmd::kEnrichRefs);
 	entry_ref ref;
-	for (int32 index = 0; refs.FindRef(sen::key::kSourceRef, index, &ref) == B_OK; index++)
-		request.AddRef("refs", &ref);
+	for (int32 index = 0; refs.FindRef(sen::key::kSourceRef, index, &ref) == B_OK; index++) {
+		// (no plugin enriches a relation: the plugin that opens one would take it as that)
+		if (!IsRelationFile(ref))
+			request.AddRef("refs", &ref);
+	}
+	if (!request.HasRef("refs"))
+		return B_NOT_SUPPORTED;
 	request.AddBool("wipe", wipe);
 
 	PRINT(("asking the SEN server to enrich %d file(s).\n", (int) CountSelected()));

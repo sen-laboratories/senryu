@@ -1278,7 +1278,7 @@ TShortcuts::UpdateIdentifyItem(BMenuItem* item)
 	item->Message()->ReplaceBool("force", (modifiers() & B_SHIFT_KEY) != 0);
 
 	if (fInWindow) {
-		item->SetEnabled(HasSelection());
+		item->SetEnabled(HasSelection() && !PoseView()->SelectionHasRelationFiles());
 		item->SetTarget(PoseView());
 	}
 }
@@ -1294,7 +1294,7 @@ TShortcuts::UpdateEnrichItem(BMenuItem* item)
 	item->Message()->ReplaceBool("wipe", (modifiers() & B_SHIFT_KEY) != 0);
 
 	if (fInWindow) {
-		item->SetEnabled(HasSelection());
+		item->SetEnabled(HasSelection() && !PoseView()->SelectionHasRelationFiles());
 		item->SetTarget(PoseView());
 	}
 }

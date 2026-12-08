@@ -46,6 +46,7 @@
 #include <utility>
 #include <strings.h>
 #include <vector>
+#include <vector>
 
 /** set on the nodes below the top level of a self relation: they are not grouped by kind again */
 static const char* const kNestedLevel = "SEN:nestedLevel";
@@ -584,7 +585,12 @@ status_t OpenRelationTargetsMenu::AddRelationTargetItems(uint32* targetCount)
 	std::vector<std::pair<BString, BMenu*>> directions;	// kind, menu
 	// the associations of a file are of several types (labels, topics, projects...): a submenu for each
 	const bool byType = relationType == sen::mime::kAssociationRelation;
-	std::map<BString, std::pair<BString, BMenu*>> typeMenus;	// name of the group: type, menu
+	struct TypeGroup {
+		BString					iconType;
+		BMenu*					menu = NULL;
+		std::vector<BString>	ids;
+	};
+	std::map<BString, TypeGroup> typeMenus;	// by the name of the group
 
 	char*       idKey;
     type_code   typeCode;
@@ -642,10 +648,13 @@ status_t OpenRelationTargetsMenu::AddRelationTargetItems(uint32* targetCount)
 
 				if (byType && itemMenu == this) {
 					const BString group = TypeGroupName(model.MimeType());
-					std::pair<BString, BMenu*>& typeMenu = typeMenus[group];
-					if (typeMenu.second == NULL)
-						typeMenu = std::make_pair(BString(model.MimeType()), new BMenu(group.String()));
-					itemMenu = typeMenu.second;
+					TypeGroup& typeMenu = typeMenus[group];
+					if (typeMenu.menu == NULL) {
+						typeMenu.iconType = model.MimeType();
+						typeMenu.menu = new BMenu(group.String());
+					}
+					typeMenu.ids.push_back(BString(idKey));
+					itemMenu = typeMenu.menu;
 				}
 
 				ModelMenuItem* item = new ModelMenuItem(&model, TargetLabel(name).String(), new BMessage(itemMessage));
@@ -661,7 +670,7 @@ status_t OpenRelationTargetsMenu::AddRelationTargetItems(uint32* targetCount)
 	}	// for id_ref ...
 
 	for (const auto& each : typeMenus)
-		AddItem(new IconMenuItem(each.second.second, NULL, each.second.first.String()));
+		AddItem(new IconMenuItem(each.second.menu, NULL, each.second.iconType.String()));
 
 	// the targets that have no file (any more) are in the menu as well, with the icon of a broken link: they are in the folder of the relation
 	// (where they can be deleted), so the menu does not leave them out. There is nothing to open, so the items are disabled.
@@ -749,6 +758,34 @@ status_t OpenRelationTargetsMenu::AddRelationTargetItems(uint32* targetCount)
 			openDirection->AddString(sen::key::kItemId, each.first);
 			directionItem->SetMessage(openDirection);
 			directionItem->SetTarget(be_app_messenger);
+		}
+
+		// the item of a type ("References") opens what is of that type: it gets the part of the answer that is. For one file: what several have is no folder of one of them.
+		int32 sourceCount = 0;
+		openRelationTargetsItemMsg->GetInfo(sen::key::kSourceRef, NULL, &sourceCount);
+		for (const auto& each : typeMenus) {
+			BMenuItem* typeItem = each.second.menu->Superitem();
+			if (typeItem == NULL || sourceCount != 1)
+				continue;
+			BMessage* openType = new BMessage(*openRelationTargetsItemMsg);
+			openType->RemoveName(sen::key::kRelations);
+			openType->RemoveName(sen::key::kIdToRefMap);
+			openType->RemoveName(sen::key::kPendingItems);
+			openType->AddString(TrackerSenRelations::kTypeGroup, each.first);
+
+			BMessage typeRelations, typeRefs;
+			for (const BString& id : each.second.ids) {
+				entry_ref target;
+				if (idToRef.FindRef(id.String(), &target) == B_OK)
+					typeRefs.AddRef(id.String(), &target);
+				BMessage properties;
+				for (int32 set = 0; relations.FindMessage(id.String(), set, &properties) == B_OK; set++)
+					typeRelations.AddMessage(id.String(), &properties);
+			}
+			openType->AddMessage(sen::key::kRelations, &typeRelations);
+			openType->AddMessage(sen::key::kIdToRefMap, &typeRefs);
+			typeItem->SetMessage(openType);
+			typeItem->SetTarget(be_app_messenger);
 		}
 
 		PRINT(("openRelationTargetsItemMsg is:\n"));

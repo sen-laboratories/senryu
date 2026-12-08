@@ -2523,7 +2523,6 @@ BContainerWindow::SetupOpenRelationsMenu(BMenu* parent, const entry_ref* ref)
 
 	bool anyItem = false;
 	bool anyEntity = false;
-	bool anyStandIn = false;		// (a file of a relation view, which stands for a file that is somewhere else)
 	std::vector<entry_ref> entities;		// (what is selected and is an entity: the contexts that have them all are greyed out in "Add to Library")
 	for (int32 index = 0; index < count; index++) {
 		BPose* pose = PoseView()->SelectionList()->ItemAt(index);
@@ -2535,8 +2534,6 @@ BContainerWindow::SetupOpenRelationsMenu(BMenu* parent, const entry_ref* ref)
 		} else {
 			entry_ref relatedRef = TrackerSenRelations::RelationTargetOrSelf(pose->TargetModel()->EntryRef());
 			message.AddRef("refs", &relatedRef);
-			if (relatedRef != *pose->TargetModel()->EntryRef())
-				anyStandIn = true;
 			// (a person, a book, ...: can be added to a Library, also from the view of a relation that lists it)
 			if (TrackerSenRelations::IsEntityFile(relatedRef)) {
 				anyEntity = true;
@@ -2608,7 +2605,7 @@ BContainerWindow::SetupOpenRelationsMenu(BMenu* parent, const entry_ref* ref)
 		names.erase(std::remove(names.begin(), names.end(), std::string(sen::config::kContextDefault)), names.end());
 	}
 	std::vector<BMenuItem*> group;
-	if (anyEntity || anyStandIn) {
+	if (PoseView()->CanRevealSelection()) {
 		BMenuItem* reveal = new BMenuItem(B_TRANSLATE("Reveal location"), new BMessage(kRevealLocation));
 		reveal->SetTarget(PoseView());
 		group.push_back(reveal);

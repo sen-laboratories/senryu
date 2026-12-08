@@ -341,6 +341,14 @@ public:
 
 	BStringList* MimeTypesInSelection();
 
+	// SEN: what the menus of the window ask about the selection
+	/** whether "Reveal location" leads anywhere else than to the folder that is shown */
+	bool CanRevealSelection() const;
+	/** the selected References (an entry of a relation stands for its target), and whether one has a file that publishes it */
+	/** opens the folder of the files that publish the selected References, with them selected ("Reveal publication") */
+	/** an entry of a relation is selected: it cannot be enriched or identified */
+	bool SelectionHasRelationFiles() const;
+
 	// pose selection
 	void SelectPose(BPose*, int32 index, bool scrollIntoView = true);
 	void AddPoseToSelection(BPose*, int32 index,
@@ -684,7 +692,11 @@ protected:
 	void HandleAttrMenuItemSelected(BMessage*);
 	/** SEN: a folder of relations shows all viewable attributes of its relation type as columns. Returns false if the folder is not one. */
 	bool SetupRelationColumns();
-	void				AddColumnsOfAttributeInfo(const BMessage& info);
+	void				AddColumnsOfAttributeInfo(const BMessage& info, bool withoutTitle = false);
+	/** SEN: a folder of a Library shows the attributes of what it holds. Returns false if the folder is not one (the columns stay). */
+	bool SetupLibraryColumns();
+	/** only the columns that Tracker gives every folder */
+	bool HasStockColumns() const;
 	void TryUpdatingBrokenLinks();
 		// ran a little after a volume gets mounted
 

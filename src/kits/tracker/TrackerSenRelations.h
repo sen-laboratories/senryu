@@ -42,6 +42,8 @@ public:
 	static constexpr char	kTargetItem[] = "SEN:menuTarget";
 	/** bool in the message of a menu item: the item is a pending item of a lazy relation (sen::key::kPendingItems), opened as the entity that it stands for */
 	static constexpr char	kPendingItem[] = "SEN:menuPending";
+	/** the item of the targets of one type in a menu ("References" under Association): the name of the group */
+	static constexpr char	kTypeGroup[] = "SEN:menuTypeGroup";
 	/**
 	 * Asks the SEN server (the plugin of the relation) for the entities of the items: a file of its own for each, found by its identifier if it was made before. @p entities has an
 	 * entry for each of @p items, in the same order; one that has no entity (the calendar has changed, the plugin could not make it) is left empty (name NULL). Runs the server's calls and
@@ -55,7 +57,12 @@ public:
 	 * relation), and handed to Akita to open with the default application of its type. It is done in a thread of its own (the plugin may have to read a calendar of years), the menu goes away at once.
 	 * @param properties the item as the menu has it (what the plugin said of it)
 	 */
-	static void			OpenItemAsEntity(const entry_ref& source, const char* relationType, const BMessage& properties);
+	/** the query of the files that have a classification (@p relationType the association); B_NOT_SUPPORTED for anything else */
+	static status_t		MaterializeFilesWith(const entry_ref& source, const char* viewId, const char* relationType, entry_ref* queryRef);
+	/** What the item of a type opens: the folder of the relation with only the targets of that type. */
+	static status_t		MaterializeTypeGroup(const entry_ref& source, const char* relationType, const BMessage& relationConfig, const BMessage& menuItem,
+							entry_ref* folderRef);
+	static void			OpenItemAsEntity(const entry_ref& source, const char* relationType, const BMessage& properties, bool reveal = false);
 	/** The relations of SEN are for files and folders: not for the Trash and what is in it, and not for the Desktop folder itself.
 	 *  (The folders are those of find_directory(), on the volume of the item.) */
 	static bool			HasNoRelations(const entry_ref* ref);
@@ -182,8 +189,8 @@ public:
 	static status_t	MaterializeType(const entry_ref& sourceRef, const char* viewId,
 						const char* relationType, entry_ref* typeDirRef, const BMessage* answer = NULL);
 	/**
-	 * The folder of a relation that a plugin works out (dynamic) and that is not known yet: made and registered at once, empty; the relations
-	 * are asked of the server in a thread, which adds their files as the answer comes (or says that they could not be fetched). While it works the status bar of the window that shows the
+	 * The folder of a relation that takes a plugin (a dynamic one, which it works out; a lazy one, such as the citations, which it works out the first time and whose pending items it
+	 * makes into entities) when there is no answer yet: made and registered at once; the relations are asked of the server in a thread, which adds their files as the answer comes (or says that they could not be fetched). While it works the status bar of the window that shows the
 	 * folder says "Resolving relations..." with a barber pole (RelationFolders::IsFetching and WatchFetches; no placeholder file).
 	 */
 	static status_t	MaterializeLater(const entry_ref& sourceRef, const char* viewId, const char* relationType, const BMessage& relationConfig,
@@ -195,9 +202,9 @@ public:
 	static void		RegisterTypeFolder(const entry_ref& sourceRef, const char* viewId, const char* relationType, const BMessage& relationConfig,
 						const char* sourceId, const entry_ref& typeDirRef, bool lazy = false);
 	/**
-	 * Asks the server for the relations of a type in a thread, and adds their files to the folder as the answer comes (a file "Fetching relations..." is there meanwhile, and
-	 * says that they could not be fetched if that is so). For a folder that is made already: the one of MaterializeLater(), or a lazy one that was opened (what an earlier fetch put into
-	 * it goes when the new answer is in).
+	 * Asks the server for the relations of a type in a thread, and adds their files to the folder as the answer comes (a file says that they could not be fetched if that is so).
+	 * For a folder that is made already: the one of MaterializeLater(), or a lazy one that was opened. What an earlier fetch put into a folder of a dynamic relation goes when
+	 * the new answer is in; the files of a stored relation stay (taking one away would remove its relation).
 	 */
 	static void		FetchInto(const entry_ref& sourceRef, const char* viewId, const char* relationType, const BMessage& relationConfig,
 						const char* sourceId, const entry_ref& folderRef);

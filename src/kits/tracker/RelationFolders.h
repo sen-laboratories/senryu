@@ -72,6 +72,13 @@ public:
 	static RelationFolders&	Instance();
 
 	void		RegisterFolder(const FolderInfo& folder);
+	/**
+	 * The title of the folder names its source: it follows when the source is renamed or gets a title (an enrichment names p3.pdf after the paper), and the windows show it.
+	 * Done by RegisterFolder(), and called for the folders that are not registered.
+	 */
+	void		FollowSource(const node_ref& folder, const entry_ref& folderRef, const entry_ref& source);
+	/** The name or the title of a followed source changed; @p renamedTo is its new ref, NULL if only an attribute changed. */
+	void		SourceChanged(const node_ref& source, const entry_ref* renamedTo);
 	/** Register the file of a stored relation. Not for dynamic relations: they are read-only. */
 	void		RegisterFile(const node_ref& file, const FileInfo& info);
 	/**
@@ -147,6 +154,15 @@ private:
 	Watcher*						fWatcher;
 	mutable BLocker					fLock;
 	std::map<node_ref, FolderInfo>	fFolders;
+	/** a folder whose title names a file: that file, and the name that the title has now */
+	struct TitledFolder {
+		node_ref	folder;
+		entry_ref	ref;
+		entry_ref	source;
+		BString		name;
+	};
+	void		_StopFollowing(const node_ref& folder);
+	std::multimap<node_ref, TitledFolder>	fTitled;	///< by the node of the source
 	std::map<node_ref, std::vector<BMessenger> >	fFetchWatchers;	///< the windows that show a folder, by the folder
 	std::map<node_ref, FileInfo>	fFiles;
 	std::map<node_ref, bool>		fWatched;
