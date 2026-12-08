@@ -237,11 +237,16 @@ IsFolderOfALibrary(const entry_ref& folder)
 }
 
 
-/** Whether the folder holds the classifications of one type in a context (contexts/<name>/classifications/<type>: the Labels, the Collections), and which. */
+/** Whether the folder holds the classifications of one type, and which: the contexts themselves (sen/contexts), or those in a context (contexts/<name>/classifications/<type>: the
+ *  Labels, the Collections). */
 static bool
 IsClassificationFolder(const entry_ref& folder, BString* type)
 {
 	BPath path(&folder), classifications, contexts;
+	if (path.InitCheck() == B_OK && strcmp(path.Leaf(), sen::config::kContextsDir) == 0 && path.GetParent(&contexts) == B_OK && strcmp(contexts.Leaf(), "sen") == 0) {
+		*type = sen::mime::kContext;
+		return true;
+	}
 	if (path.InitCheck() != B_OK || path.GetParent(&classifications) != B_OK || strcmp(classifications.Leaf(), sen::config::kClassificationsDir) != 0)
 		return false;
 	BPath context;
