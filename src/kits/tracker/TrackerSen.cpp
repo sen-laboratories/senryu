@@ -232,8 +232,9 @@ TTracker::HandleSenMessage(BMessage* message)
 			relationConfig.PrintToStream();
 
 			// an item of a relation whose items stand for entities (an event of a calendar) is opened as that entity, as the item of a relation folder is: not the calendar that it is a part of
-			BString materialiseAs;
-			if (selfRelation && relationConfig.FindString(sen::conf::kMaterialiseAs, &materialiseAs) == B_OK && !materialiseAs.IsEmpty()) {
+			// (the relation type says what its items stand for, or the item does: a work that a bibliography lists)
+			BString materialiseAs(relationProperties.GetString(sen::conf::kMaterialiseAs, relationConfig.GetString(sen::conf::kMaterialiseAs, "")));
+			if (selfRelation && !materialiseAs.IsEmpty()) {
 				TrackerSenRelations::OpenItemAsEntity(srcRef, relationType.String(), relationProperties);
 				return true;
 			}

@@ -32,7 +32,7 @@ public:
 	static entry_ref	RelationTargetOrSelf(const entry_ref* ref);
 	/**
 	 * Whether the file is the item of a relation whose items stand for entities (the events of a calendar: the relation type has `SEN:materialiseAs`, see sen::conf::kMaterialiseAs),
-	 * and which entity type that is. The file is a relation file of a view (it has the type of the relation and a target, the file that holds the items). Cheap: it reads the file and the
+	 * and which entity type that is. An item can say it itself, in its attribute of the same name (a work that a bibliography lists, an item of Composition). The file is a relation file of a view (it has the type of the relation and a target, the file that holds the items). Cheap: it reads the file and the
 	 * MIME database, so that a menu can ask it. A relation without it is a link (a reference into a PDF): what is done with its file is done with the target.
 	 */
 	static bool			IsMaterialisableItem(const entry_ref& ref, BString* entityType = NULL);

@@ -590,11 +590,15 @@ TrackerSenRelations::WriteTargetRelations(
 		if (ofTarget || inSource) {
 			// The file has the type of the relation (it carries the properties of the relation as attributes), and says what its target is in META:TYPE, for every relation file whether the
 			// relation is a self relation or not: the navigator opens the target as that type, and the icon and the column Type show it
-			BString targetType = TypeOfTarget(*relationConf, targetRef);
+			// (of a relation type that many plugins use, Composition, an item may say itself what it stands for: a work that a bibliography lists is a Reference)
+			BString targetType(inSource ? properties.GetString(sen::conf::kMaterialiseAs, "") : "");
+			const bool standsFor = !targetType.IsEmpty() || relationConf->HasString(sen::conf::kMaterialiseAs);
+			if (targetType.IsEmpty())
+				targetType = TypeOfTarget(*relationConf, targetRef);
 			if (!targetType.IsEmpty())
 				relationNode.WriteAttrString(sen::attr::kType, &targetType);
 			// (the icon of what is in the source file is the one of the relation, but for what it stands for: an event of a calendar)
-			if (ofTarget || relationConf->HasString(sen::conf::kMaterialiseAs))
+			if (ofTarget || standsFor)
 				CopyTargetIcon(relationNode, targetRef, targetType);
 		}
 		else if (!hasRelations && properties.GetBool(sen::key::kTargetMissing, false))
@@ -965,6 +969,14 @@ TrackerSenRelations::IsMaterialisableItem(const entry_ref& ref, BString* entityT
 	entry_ref target;
 	if (!ReadTargetRef(node, &target))
 		return false;
+
+	// an item may say itself what it stands for (of a relation type that many plugins use: a work that a bibliography lists)
+	BString own;
+	if (node.ReadAttrString(sen::conf::kMaterialiseAs, &own) == B_OK && own.StartsWith("entity/")) {
+		if (entityType != NULL)
+			*entityType = own;
+		return true;
+	}
 
 	// the configuration of the relation type: a resource of its MIME type, which is an attribute in the MIME database of the user (what the server reads, too)
 	BPath path;
