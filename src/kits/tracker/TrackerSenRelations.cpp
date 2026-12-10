@@ -37,6 +37,7 @@
 #include <sen/SenIdList.h>
 #include <sen/SenLookup.h>
 #include <sen/SenRelationViews.h>
+#include <sen/SenTrash.h>
 #include <sen/Sensei.h>
 
 #include <Alert.h>
@@ -47,6 +48,7 @@
 #include <sys/stat.h>
 #include <utility>
 #include <vector>
+#include <limits.h>
 
 #include "Attributes.h"
 #include "MimeTypes.h"
@@ -955,6 +957,106 @@ TrackerSenRelations::IsEntityFile(const entry_ref& ref, BString* entityType)
 }
 
 
+/** the configuration of a relation type: a resource of its MIME type, which is an attribute in the MIME database of the user (what the server reads, too) */
+static bool
+ReadRelationConfig(const char* type, BMessage* config)
+{
+	BPath path;
+	if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) != B_OK || path.Append("mime_db") != B_OK || path.Append(type) != B_OK)
+		return false;
+	BNode mime(path.Path());
+	attr_info info;
+	if (mime.InitCheck() != B_OK || mime.GetAttrInfo(sen::attr::kRelationConfig, &info) != B_OK || info.size <= 0)
+		return false;
+	std::vector<char> buffer(info.size);
+	return mime.ReadAttr(sen::attr::kRelationConfig, B_MESSAGE_TYPE, 0, buffer.data(), info.size) == info.size
+		&& config->Unflatten(buffer.data()) == B_OK;
+}
+
+
+/** the relation attributes of a file whose type says that opening the file leads to a source of the relation */
+static std::vector<BString>
+LeadingAttributes(const entry_ref& file)
+{
+	std::vector<BString> attributes;
+	BNode node(&file);
+	if (node.InitCheck() != B_OK)
+		return attributes;
+	const size_t prefix = strlen(sen::attr::kRelationPrefix);
+	char name[B_ATTR_NAME_LENGTH];
+	node.RewindAttrs();
+	while (node.GetNextAttrName(name) == B_OK) {
+		if (strncmp(name, sen::attr::kRelationPrefix, prefix) != 0)
+			continue;
+		BString type(sen::mime::kRelationPrefix);
+		type << (name + prefix);
+		BMessage config;
+		if (ReadRelationConfig(type.String(), &config) && config.GetBool(sen::conf::kOpensSource, false))
+			attributes.push_back(name);
+	}
+	return attributes;
+}
+
+
+/** how good a publication is to read: 0 a document, 1 a preprint (its type says so, or its DOI is the one that arXiv gives), 2 the bookmark of a web page */
+static int
+ReadingRank(const entry_ref& file)
+{
+	BNode node(&file);
+	char type[B_MIME_TYPE_LENGTH];
+	if (node.InitCheck() == B_OK && BNodeInfo(&node).GetType(type) == B_OK && strcasecmp(type, "application/x-vnd.Be-bookmark") == 0)
+		return 2;
+	BString kind, identifier;
+	node.ReadAttrString("dc:type", &kind);
+	node.ReadAttrString("dc:identifier", &identifier);
+	return kind == "preprint" || identifier.IFindFirst("10.48550/arxiv.") >= 0 ? 1 : 0;
+}
+
+
+bool
+TrackerSenRelations::HasDefaultTarget(const entry_ref& entity)
+{
+	return IsEntityFile(entity) && !LeadingAttributes(entity).empty();
+}
+
+
+bool
+TrackerSenRelations::DefaultTarget(const entry_ref& entity, entry_ref* target)
+{
+	if (!IsEntityFile(entity))
+		return false;
+	BMessenger server(sen::kServerSignature);
+	BNode node(&entity);
+	int best = INT_MAX;
+	for (const BString& attribute : LeadingAttributes(entity)) {
+		attr_info info;
+		if (node.GetAttrInfo(attribute.String(), &info) != B_OK || info.size <= 0)
+			continue;
+		std::vector<char> buffer(info.size);
+		BMessage relations;
+		if (node.ReadAttr(attribute.String(), info.type, 0, buffer.data(), info.size) != info.size || relations.Unflatten(buffer.data()) != B_OK)
+			continue;
+		// (the attribute has a message for each file at the other end, named after its SEN:ID)
+		char* id;
+		type_code code;
+		for (int32 index = 0; relations.GetInfo(B_MESSAGE_TYPE, index, &id, &code) == B_OK; index++) {
+			BMessage ask(sen::cmd::kQueryRefForId), reply;
+			ask.AddString(sen::attr::kId, id);
+			entry_ref file;
+			if (server.SendMessage(&ask, &reply, 5000000, 5000000) != B_OK || reply.FindRef("ref", &file) != B_OK || !BEntry(&file).Exists()
+					|| IsEntityFile(file) || sen::trash::IsInTrash(file))
+				continue;
+			const int rank = ReadingRank(file);
+			if (rank < best) {
+				best = rank;
+				*target = file;
+			}
+		}
+	}
+	return best != INT_MAX;
+}
+
+
 bool
 TrackerSenRelations::IsMaterialisableItem(const entry_ref& ref, BString* entityType)
 {
@@ -978,28 +1080,15 @@ TrackerSenRelations::IsMaterialisableItem(const entry_ref& ref, BString* entityT
 		return true;
 	}
 
-	// the configuration of the relation type: a resource of its MIME type, which is an attribute in the MIME database of the user (what the server reads, too)
-	BPath path;
-	if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) != B_OK || path.Append("mime_db") != B_OK || path.Append(type) != B_OK)
-		return false;
-	BNode mime(path.Path());
-	attr_info info;
-	if (mime.InitCheck() != B_OK || mime.GetAttrInfo(sen::attr::kRelationConfig, &info) != B_OK || info.size <= 0)
-		return false;
-	char* buffer = new char[info.size];
 	BMessage config;
-	bool found = false;
-	if (mime.ReadAttr(sen::attr::kRelationConfig, B_MESSAGE_TYPE, 0, buffer, info.size) == info.size && config.Unflatten(buffer) == B_OK) {
-		BString materialiseAs;
-		// (of a lazy relation, the citations, an entry is the entity or the file itself: only what is pending is not, and that is no entry of a folder)
-		if (config.FindString(sen::conf::kMaterialiseAs, &materialiseAs) == B_OK && !materialiseAs.IsEmpty() && !config.GetBool(sen::conf::kLazy, false)) {
-			if (entityType != NULL)
-				*entityType = materialiseAs;
-			found = true;
-		}
-	}
-	delete[] buffer;
-	return found;
+	BString materialiseAs;
+	// (of a lazy relation, the citations, an entry is the entity or the file itself: only what is pending is not, and that is no entry of a folder)
+	if (!ReadRelationConfig(type, &config) || config.FindString(sen::conf::kMaterialiseAs, &materialiseAs) != B_OK || materialiseAs.IsEmpty()
+			|| config.GetBool(sen::conf::kLazy, false))
+		return false;
+	if (entityType != NULL)
+		*entityType = materialiseAs;
+	return true;
 }
 
 

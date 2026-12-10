@@ -523,6 +523,7 @@ BPoseView::HandleSenMessage(BMessage* message)
 		case kOpenSelfRelations:
 		case kCopyToLibrary:
 		case kRevealLocation:
+		case kRevealTarget:
 		case sensei::cmd::kExtract:
 		case sensei::cmd::kEnrich:
 		case sensei::cmd::kIdentify:
@@ -575,6 +576,10 @@ BPoseView::HandleSenMessage(BMessage* message)
 
 		case kRevealLocation:
 			result = RevealSelectionLocation();
+			break;
+
+		case kRevealTarget:
+			result = RevealSelectionTarget();
 			break;
 
 		case sensei::cmd::kExtract:
@@ -694,8 +699,13 @@ BPoseView::CanRevealSelection() const
 	for (int32 index = 0; index < CountSelected() && index < 8; index++) {
 		const entry_ref* ref = fSelectionList->ItemAt(index)->TargetModel()->ResolveIfLink()->EntryRef();
 		const entry_ref file = TrackerSenRelations::RelationTargetOrSelf(ref);
-		if (file != *ref)
-			return true;		// (an entry of a relation: its target is somewhere else)
+		if (file != *ref) {
+			// (an entry of a relation: "Reveal target" shows where it leads. This item is for the entry that leads further than its own target, the citation of a Reference that has a
+			// publication, or an item that becomes an entity when it is opened)
+			if (TrackerSenRelations::HasDefaultTarget(file) || TrackerSenRelations::IsMaterialisableItem(*ref))
+				return true;
+			continue;
+		}
 		if (!TrackerSenRelations::IsEntityFile(file))
 			continue;
 		BEntry entry(&file), parent;
@@ -709,6 +719,56 @@ BPoseView::CanRevealSelection() const
 			return true;		// (it is in a Library, too)
 	}
 	return false;
+}
+
+
+bool
+BPoseView::CanRevealSelectionTarget() const
+{
+	// (only a few are looked at, as above)
+	for (int32 index = 0; index < CountSelected() && index < 8; index++) {
+		const entry_ref* ref = fSelectionList->ItemAt(index)->TargetModel()->ResolveIfLink()->EntryRef();
+		if (TrackerSenRelations::RelationTargetOrSelf(ref) != *ref || TrackerSenRelations::HasDefaultTarget(*ref))
+			return true;
+	}
+	return false;
+}
+
+
+status_t
+BPoseView::RevealSelectionTarget()
+{
+	std::vector<entry_ref> files, items;
+	for (int32 index = 0; index < CountSelected(); index++) {
+		const entry_ref* ref = fSelectionList->ItemAt(index)->TargetModel()->ResolveIfLink()->EntryRef();
+		if (TrackerSenRelations::IsMaterialisableItem(*ref))
+			items.push_back(*ref);
+		else
+			files.push_back(TrackerSenRelations::RelationTargetOrSelf(ref));
+	}
+	if (files.empty() && items.empty())
+		return B_BAD_VALUE;
+
+	// the server is asked, and a plugin may have to make an entity: not in the thread of the window
+	std::thread([files, items]() {
+		std::vector<entry_ref> targets(files);
+		if (!items.empty()) {
+			// (opening such an item opens its entity: it is made, or found)
+			std::vector<entry_ref> entities;
+			TrackerSenRelations::MaterialiseItems(items, &entities);
+			for (const entry_ref& entity : entities) {
+				if (entity.name != NULL)
+					targets.push_back(entity);
+			}
+		}
+		for (entry_ref& target : targets) {
+			entry_ref leadsTo;
+			if (TrackerSenRelations::DefaultTarget(target, &leadsTo))
+				target = leadsTo;
+		}
+		RevealFiles(targets);
+	}).detach();
+	return B_OK;
 }
 
 

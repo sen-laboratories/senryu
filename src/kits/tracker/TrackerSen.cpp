@@ -208,17 +208,9 @@ TTracker::HandleSenMessage(BMessage* message)
 				return true;	// abort
 			}
 
-			// with Shift a target of the menu is shown in its folder instead of being opened, whatever the relation is
-			const bool reveal = (modifiers() & B_SHIFT_KEY) != 0;
-
 			// a pending item of a lazy relation (a cited work that is no entity yet): its entity is made and opened (the source is the file of the menu)
 			if (message->GetBool(TrackerSenRelations::kPendingItem, false)) {
-				TrackerSenRelations::OpenItemAsEntity(srcRef, relationType.String(), relationProperties, reveal);
-				return true;
-			}
-
-			if (reveal && message->GetBool(TrackerSenRelations::kTargetItem, false)) {
-				RevealFiles(std::vector<entry_ref>(1, srcRef));
+				TrackerSenRelations::OpenItemAsEntity(srcRef, relationType.String(), relationProperties);
 				return true;
 			}
 

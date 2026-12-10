@@ -342,10 +342,10 @@ public:
 	BStringList* MimeTypesInSelection();
 
 	// SEN: what the menus of the window ask about the selection
-	/** whether "Reveal location" leads anywhere else than to the folder that is shown */
+	/** whether "Reveal location" leads anywhere else than to the folder that is shown, and than "Reveal target" */
 	bool CanRevealSelection() const;
-	/** the selected References (an entry of a relation stands for its target), and whether one has a file that publishes it */
-	/** opens the folder of the files that publish the selected References, with them selected ("Reveal publication") */
+	/** whether "Reveal target" has something to show: an entry of a relation is selected, or an entity that opening leads on from (a Reference with a publication) */
+	bool CanRevealSelectionTarget() const;
 	/** an entry of a relation is selected: it cannot be enriched or identified */
 	bool SelectionHasRelationFiles() const;
 
@@ -506,6 +506,8 @@ protected:
 	status_t EnrichRefsFromSelection(bool wipe = true);
 	/** opens the folder of each selected entity with it selected, in a Library if it is in one ("Reveal location"); a file of a relation view stands for its target */
 	status_t RevealSelectionLocation();
+	/** opens the folder of what opening each selected file would show, with it selected ("Reveal target") */
+	status_t RevealSelectionTarget();
 	/**
 	 * The selected files are added to the Library of a context (kCopyToLibrary, "Add to Library"): the items of a relation whose items are entities (the events of a calendar) become files of
 	 * their own there, an entity (a person, a book) is copied into the folder of its type. @p context is the name of the context, NULL for the current one. What is there already is left

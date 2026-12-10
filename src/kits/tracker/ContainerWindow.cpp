@@ -2303,7 +2303,7 @@ private:
 };
 
 
-// the separators around "Reveal location" and "Add to Library" (the one after them is only added if no separator follows anyway): they go with the items
+// the separators around "Reveal target", "Reveal location" and "Add to Library" (the one after them is only added if no separator follows anyway): they go with the items
 class LibrarySeparatorItem : public BSeparatorItem {
 };
 
@@ -2335,13 +2335,13 @@ RemoveRelationItems(BMenu* parent, uint32 command, BMenuItem** stored, bool sepa
 }
 
 
-// the group of "Reveal location" and "Add to Library", with its separators
+// the group of the two "Reveal" items and "Add to Library", with its separators
 static void
 RemoveLibraryItems(BMenu* parent)
 {
 	for (int32 index = parent->CountItems() - 1; index >= 0; index--) {
 		BMenuItem* item = parent->ItemAt(index);
-		if (item != NULL && (item->Command() == kCopyToLibrary || item->Command() == kRevealLocation
+		if (item != NULL && (item->Command() == kCopyToLibrary || item->Command() == kRevealLocation || item->Command() == kRevealTarget
 				|| dynamic_cast<LibrarySeparatorItem*>(item) != NULL)) {
 			delete parent->RemoveItem(index);
 		}
@@ -2593,7 +2593,8 @@ BContainerWindow::SetupOpenRelationsMenu(BMenu* parent, const entry_ref* ref)
 		Shortcuts()->UpdateOpenSelfRelationsItem(fOpenSelfRelationsItem);
 	}
 
-	// A group of its own, after the relations: a separator before it, and one after it unless one follows already. "Reveal location" shows an entity where it is in a Library (else
+	// A group of its own, after the relations: a separator before it, and one after it unless one follows already. "Reveal target" shows in its folder what opening the selection would show:
+	// the target of a relation entry, the publication of a Reference. "Reveal location" shows an entity where it is in a Library (else
 	// where it is), and the file that a relation view stands for. What is an entity (a person, a book) or stands for one (the events of a calendar) can be added to the Library of a
 	// context: the item adds to the current context; its submenu lists the contexts (the current one in bold) to add to another one, and only there (the copies in other Libraries stay
 	// as they are).
@@ -2605,6 +2606,11 @@ BContainerWindow::SetupOpenRelationsMenu(BMenu* parent, const entry_ref* ref)
 		names.erase(std::remove(names.begin(), names.end(), std::string(sen::config::kContextDefault)), names.end());
 	}
 	std::vector<BMenuItem*> group;
+	if (PoseView()->CanRevealSelectionTarget()) {
+		BMenuItem* reveal = new BMenuItem(B_TRANSLATE("Reveal target"), new BMessage(kRevealTarget));
+		reveal->SetTarget(PoseView());
+		group.push_back(reveal);
+	}
 	if (PoseView()->CanRevealSelection()) {
 		BMenuItem* reveal = new BMenuItem(B_TRANSLATE("Reveal location"), new BMessage(kRevealLocation));
 		reveal->SetTarget(PoseView());

@@ -63,6 +63,16 @@ public:
 	static status_t		MaterializeTypeGroup(const entry_ref& source, const char* relationType, const BMessage& relationConfig, const BMessage& menuItem,
 							entry_ref* folderRef);
 	static void			OpenItemAsEntity(const entry_ref& source, const char* relationType, const BMessage& properties, bool reveal = false);
+	/**
+	 * Whether opening the entity leads on to a file: it has a relation whose type says so (sen::conf::kOpensSource), as a Reference is read in a file that publishes it. Cheap: it reads the
+	 * attributes of the file and the MIME database, so that a menu can ask it.
+	 */
+	static bool			HasDefaultTarget(const entry_ref& entity);
+	/**
+	 * That file: of several, a document before the bookmark of a web page, and a preprint after the other versions. It asks the server, so not in the thread of a window.
+	 * False if the entity leads to none.
+	 */
+	static bool			DefaultTarget(const entry_ref& entity, entry_ref* target);
 	/** The relations of SEN are for files and folders: not for the Trash and what is in it, and not for the Desktop folder itself.
 	 *  (The folders are those of find_directory(), on the volume of the item.) */
 	static bool			HasNoRelations(const entry_ref* ref);

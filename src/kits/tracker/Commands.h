@@ -59,6 +59,7 @@ const uint32 kNewAssociation = 'Tnas';			// new association relation
 const uint32 kOpenRelations = 'Tore';			// Tracker menu command vs. nested relation handling in SEN
 const uint32 kOpenSelfRelations = 'Tosr';		// ditto
 const uint32 kRevealLocation = 'Trvl';			// the selected entities (or the files that a relation view stands for) are shown in their folder, in a Library if they are in one
+const uint32 kRevealTarget = 'Trvt';			// what opening the selection would show is shown in its folder: the target of a relation entry, the publication of a Reference
 const uint32 kCopyToLibrary = 'Tctl';			// the items of a relation whose items are entities (the events of a calendar) become files of their own, in the Library
 
 const uint32 kCloseAllWindows = 'Tall';
