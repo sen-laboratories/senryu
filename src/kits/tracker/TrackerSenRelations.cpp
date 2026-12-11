@@ -900,17 +900,18 @@ TrackerSenRelations::DisplayNameOf(const entry_ref& ref)
 }
 
 
+/** the ref that an attribute of a relation file holds (SEN:REL:SRC, SEN:REL:TRG), if there is a file where it leads */
 static bool
-ReadTargetRef(BNode& node, entry_ref* target)
+ReadRefAttribute(BNode& node, const char* attribute, entry_ref* target)
 {
 	attr_info info;
-	if (node.GetAttrInfo(sen::attr::kRelationTargetRef, &info) != B_OK || info.type != B_REF_TYPE || info.size <= 0)
+	if (node.GetAttrInfo(attribute, &info) != B_OK || info.type != B_REF_TYPE || info.size <= 0)
 		return false;
 
 	// the ref is stored as a message holds it: flattened
 	bool found = false;
 	char* buffer = new char[info.size];
-	if (node.ReadAttr(sen::attr::kRelationTargetRef, B_REF_TYPE, 0, buffer, info.size) == info.size) {
+	if (node.ReadAttr(attribute, B_REF_TYPE, 0, buffer, info.size) == info.size) {
 		BMessage holder;
 		entry_ref ref;
 		if (holder.AddData("ref", B_REF_TYPE, buffer, info.size, false) == B_OK && holder.FindRef("ref", &ref) == B_OK
@@ -934,9 +935,37 @@ TrackerSenRelations::RelationTargetOrSelf(const entry_ref* ref)
 
 	BNode node(ref);
 	entry_ref target;
-	if (node.InitCheck() != B_OK || !ReadTargetRef(node, &target))
+	if (node.InitCheck() != B_OK || !ReadRefAttribute(node, sen::attr::kRelationTargetRef, &target))
 		return *ref;
 	return target;
+}
+
+
+bool
+TrackerSenRelations::HasRelationSource(const entry_ref& entry)
+{
+	BNode node(&entry);
+	attr_info info;
+	return node.InitCheck() == B_OK && node.GetAttrInfo(sen::attr::kRelationSourceRef, &info) == B_OK && info.type == B_REF_TYPE;
+}
+
+
+bool
+TrackerSenRelations::RelationSource(const entry_ref& entry, entry_ref* source)
+{
+	BNode node(&entry);
+	if (node.InitCheck() != B_OK)
+		return false;
+	if (ReadRefAttribute(node, sen::attr::kRelationSourceRef, source))
+		return true;
+
+	BString id;
+	if (node.ReadAttrString(sen::attr::kRelationSource, &id) != B_OK || id.IsEmpty())
+		return false;
+	BMessage ask(sen::cmd::kQueryRefForId), reply;
+	ask.AddString(sen::attr::kId, id);
+	return BMessenger(sen::kServerSignature).SendMessage(&ask, &reply, 5000000, 5000000) == B_OK && reply.FindRef("ref", source) == B_OK
+		&& BEntry(source).Exists();
 }
 
 
@@ -1069,7 +1098,7 @@ TrackerSenRelations::IsMaterialisableItem(const entry_ref& ref, BString* entityT
 	if (node.InitCheck() != B_OK || BNodeInfo(&node).GetType(type) != B_OK || strncmp(type, "relation/", 9) != 0)
 		return false;
 	entry_ref target;
-	if (!ReadTargetRef(node, &target))
+	if (!ReadRefAttribute(node, sen::attr::kRelationTargetRef, &target))
 		return false;
 
 	// an item may say itself what it stands for (of a relation type that many plugins use: a work that a bibliography lists)
@@ -1110,7 +1139,7 @@ TrackerSenRelations::MaterialiseItems(const std::vector<entry_ref>& items, std::
 		entry_ref source;
 		char type[B_MIME_TYPE_LENGTH];
 		type[0] = '\0';
-		if (node.InitCheck() != B_OK || BNodeInfo(&node).GetType(type) != B_OK || !ReadTargetRef(node, &source)) {
+		if (node.InitCheck() != B_OK || BNodeInfo(&node).GetType(type) != B_OK || !ReadRefAttribute(node, sen::attr::kRelationTargetRef, &source)) {
 			done[first] = true;
 			continue;
 		}
@@ -1129,7 +1158,7 @@ TrackerSenRelations::MaterialiseItems(const std::vector<entry_ref>& items, std::
 			char otherType[B_MIME_TYPE_LENGTH];
 			otherType[0] = '\0';
 			if (other.InitCheck() != B_OK || BNodeInfo(&other).GetType(otherType) != B_OK || strcmp(otherType, type) != 0
-					|| !ReadTargetRef(other, &otherSource) || !(otherSource == source))
+					|| !ReadRefAttribute(other, sen::attr::kRelationTargetRef, &otherSource) || !(otherSource == source))
 				continue;
 			BMessage properties;
 			ConvertAttributesToMessage(&items[each], &properties);
@@ -1241,7 +1270,7 @@ TrackerSenRelations::SelfRelationNode(const entry_ref* ref, entry_ref* source, B
 	BNode node(ref);
 	attr_info info;
 	// the nodes of the view of a plugin have the id of their item (stored relations have none)
-	if (node.InitCheck() != B_OK || node.GetAttrInfo(sen::key::kItemId, &info) != B_OK || !ReadTargetRef(node, source))
+	if (node.InitCheck() != B_OK || node.GetAttrInfo(sen::key::kItemId, &info) != B_OK || !ReadRefAttribute(node, sen::attr::kRelationTargetRef, source))
 		return false;
 
 	relations->MakeEmpty();

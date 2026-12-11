@@ -342,8 +342,10 @@ public:
 	BStringList* MimeTypesInSelection();
 
 	// SEN: what the menus of the window ask about the selection
-	/** whether "Reveal location" leads anywhere else than to the folder that is shown, and than "Reveal target" */
+	/** whether "Reveal location" leads anywhere else than to the folder that is shown (not for an entry of a relation: that has "Reveal source" and "Reveal target") */
 	bool CanRevealSelection() const;
+	/** whether "Reveal source" has something to show: an entry of a relation is selected */
+	bool CanRevealSelectionSource() const;
 	/** whether "Reveal target" has something to show: an entry of a relation is selected, or an entity that opening leads on from (a Reference with a publication) */
 	bool CanRevealSelectionTarget() const;
 	/** an entry of a relation is selected: it cannot be enriched or identified */
@@ -506,6 +508,8 @@ protected:
 	status_t EnrichRefsFromSelection(bool wipe = true);
 	/** opens the folder of each selected entity with it selected, in a Library if it is in one ("Reveal location"); a file of a relation view stands for its target */
 	status_t RevealSelectionLocation();
+	/** opens the folder of the file that each selected relation entry comes from, with it selected ("Reveal source") */
+	status_t RevealSelectionSource();
 	/** opens the folder of what opening each selected file would show, with it selected ("Reveal target") */
 	status_t RevealSelectionTarget();
 	/**

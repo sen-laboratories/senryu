@@ -30,6 +30,13 @@ public:
 	 * with one (the attribute SEN:REL:TRG), else the file itself. A folder (a nested relation) is the relation itself.
 	 */
 	static entry_ref	RelationTargetOrSelf(const entry_ref* ref);
+	/** Whether the file is an entry of a relation that says which file it comes from (SEN:REL:SRC). Cheap, so that a menu can ask it. */
+	static bool			HasRelationSource(const entry_ref& entry);
+	/**
+	 * The file that the relation of the entry comes from: where the stored ref leads, or if that file was moved or renamed since, the one with its SEN:ID. That asks the server, so not
+	 * in the thread of a window. False if it is gone.
+	 */
+	static bool			RelationSource(const entry_ref& entry, entry_ref* source);
 	/**
 	 * Whether the file is the item of a relation whose items stand for entities (the events of a calendar: the relation type has `SEN:materialiseAs`, see sen::conf::kMaterialiseAs),
 	 * and which entity type that is. An item can say it itself, in its attribute of the same name (a work that a bibliography lists, an item of Composition). The file is a relation file of a view (it has the type of the relation and a target, the file that holds the items). Cheap: it reads the file and the

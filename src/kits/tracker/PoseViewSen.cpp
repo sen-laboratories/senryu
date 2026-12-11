@@ -523,6 +523,7 @@ BPoseView::HandleSenMessage(BMessage* message)
 		case kOpenSelfRelations:
 		case kCopyToLibrary:
 		case kRevealLocation:
+		case kRevealSource:
 		case kRevealTarget:
 		case sensei::cmd::kExtract:
 		case sensei::cmd::kEnrich:
@@ -576,6 +577,10 @@ BPoseView::HandleSenMessage(BMessage* message)
 
 		case kRevealLocation:
 			result = RevealSelectionLocation();
+			break;
+
+		case kRevealSource:
+			result = RevealSelectionSource();
 			break;
 
 		case kRevealTarget:
@@ -699,13 +704,9 @@ BPoseView::CanRevealSelection() const
 	for (int32 index = 0; index < CountSelected() && index < 8; index++) {
 		const entry_ref* ref = fSelectionList->ItemAt(index)->TargetModel()->ResolveIfLink()->EntryRef();
 		const entry_ref file = TrackerSenRelations::RelationTargetOrSelf(ref);
-		if (file != *ref) {
-			// (an entry of a relation: "Reveal target" shows where it leads. This item is for the entry that leads further than its own target, the citation of a Reference that has a
-			// publication, or an item that becomes an entity when it is opened)
-			if (TrackerSenRelations::HasDefaultTarget(file) || TrackerSenRelations::IsMaterialisableItem(*ref))
-				return true;
+		// (an entry of a relation has two ends, "Reveal source" and "Reveal target": a third place would only confuse)
+		if (file != *ref || TrackerSenRelations::HasRelationSource(*ref))
 			continue;
-		}
 		if (!TrackerSenRelations::IsEntityFile(file))
 			continue;
 		BEntry entry(&file), parent;
@@ -719,6 +720,41 @@ BPoseView::CanRevealSelection() const
 			return true;		// (it is in a Library, too)
 	}
 	return false;
+}
+
+
+bool
+BPoseView::CanRevealSelectionSource() const
+{
+	// (only a few are looked at, as above)
+	for (int32 index = 0; index < CountSelected() && index < 8; index++) {
+		if (TrackerSenRelations::HasRelationSource(*fSelectionList->ItemAt(index)->TargetModel()->ResolveIfLink()->EntryRef()))
+			return true;
+	}
+	return false;
+}
+
+
+status_t
+BPoseView::RevealSelectionSource()
+{
+	std::vector<entry_ref> entries;
+	for (int32 index = 0; index < CountSelected(); index++)
+		entries.push_back(*fSelectionList->ItemAt(index)->TargetModel()->ResolveIfLink()->EntryRef());
+	if (entries.empty())
+		return B_BAD_VALUE;
+
+	// the server may be asked: not in the thread of the window
+	std::thread([entries]() {
+		std::vector<entry_ref> sources;
+		for (const entry_ref& entry : entries) {
+			entry_ref source;
+			if (TrackerSenRelations::RelationSource(entry, &source))
+				sources.push_back(source);
+		}
+		RevealFiles(sources);
+	}).detach();
+	return B_OK;
 }
 
 
