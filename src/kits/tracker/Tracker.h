@@ -172,6 +172,9 @@ protected:
 	// stay on TTracker because they orchestrate message dispatch and Tracker
 	// app state.
 	bool HandleSenMessage(BMessage*);
+	void SenReportSelection(bool always);
+	void SenShowFile(const entry_ref* file);
+	void SenAwaitShown(const BMessage* message);
 	// FIXME: declared but never implemented - verify still needed before
 	// wiring it up, or drop the declaration.
 	status_t ConvertSelfRelationsToCommon(const char* targetId, const BMessage* relationsFlat,

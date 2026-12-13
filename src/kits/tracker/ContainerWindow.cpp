@@ -37,6 +37,7 @@ All rights reserved.
 #include "OpenRelationsMenu.h"
 #include <algorithm>
 #include "TrackerSenRelations.h"
+#include "TrackerSenSelection.h"
 
 #include <Alert.h>
 #include <Application.h>
@@ -1320,6 +1321,17 @@ Model*
 BContainerWindow::TargetModel() const
 {
 	return PoseView()->TargetModel();
+}
+
+
+void
+BContainerWindow::DispatchMessage(BMessage* message, BHandler* handler)
+{
+	const uint32 what = message->what;
+	_inherited::DispatchMessage(message, handler);
+	// (SEN: the selection and the folder are observed, and every change of them comes with a message to the window)
+	if (what != B_MOUSE_MOVED && what != B_PULSE && what != B_QUIT_REQUESTED)
+		SenFolderWindowUsed(this);
 }
 
 

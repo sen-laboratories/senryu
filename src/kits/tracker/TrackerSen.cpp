@@ -7,11 +7,14 @@
 
 #include <AppFileInfo.h>
 #include <Debug.h>
+#include <Autolock.h>
 #include <Directory.h>
 #include <Entry.h>
 #include <File.h>
 #include <FindDirectory.h>
+#include <Locker.h>
 #include <Message.h>
+#include <MessageRunner.h>
 #include <NodeInfo.h>
 #include <Query.h>
 #include <Roster.h>
@@ -37,14 +40,219 @@
 #include <vector>
 
 #include "TrackerSenLog.h"
+#include "TrackerSenSelection.h"
+#include "TrackerSettings.h"
+#include <string>
 #include "OpenRelationsRequest.h"
 #include "RelationContext.h"
 #include "RelationFolders.h"
 #include "RelationLabelWindow.h"
 
+// ---- the selection, observed (sen::cmd::kSelectionNotice)
+
+static BLocker sSelectionLock("SEN selection");
+static BMessenger sUsedWindow;		// the folder window that was used last: what an observer is told about while no window of Akita is active
+static int32 sCheckPending = 0;
+static std::string sReported;		// what the observers were told last
+
+
+void
+BPrivate::SenFolderWindowUsed(BContainerWindow* window)
+{
+	// (the windows of this class are also the file panels of other applications, which have their own Tracker code)
+	TTracker* tracker = dynamic_cast<TTracker*>(be_app);
+	if (tracker == NULL || !window->IsActive() || window->PoseView() == NULL || window->PoseView()->IsFilePanel())
+		return;
+	{
+		BAutolock lock(sSelectionLock);
+		sUsedWindow = BMessenger(window);
+	}
+	if (tracker->IsWatched() && atomic_test_and_set(&sCheckPending, 1, 0) == 0) {
+		// after a moment: a burst of messages (a rubber band, a folder that is read) is looked at once
+		BMessage check(kSenCheckSelection);
+		if (BMessageRunner::StartSending(be_app_messenger, &check, 200000, 1) != B_OK)
+			atomic_set(&sCheckPending, 0);
+	}
+}
+
+
+void
+TTracker::SenReportSelection(bool always)
+{
+	BMessenger used;
+	{
+		BAutolock lock(sSelectionLock);
+		used = sUsedWindow;
+	}
+
+	BMessage notice(sen::cmd::kSelectionNotice);
+	{
+		AutoLock<WindowList> lock(&fWindowList);
+		// the active window, else the one that was used last, else the newest folder window
+		BContainerWindow* window = NULL;
+		BContainerWindow* fallback = NULL;
+		for (int32 i = 0; i < fWindowList.CountItems(); i++) {
+			BContainerWindow* each = dynamic_cast<BContainerWindow*>(fWindowList.ItemAt(i));
+			if (each == NULL)
+				continue;
+			if (each->IsActive()) {
+				window = each;
+				break;
+			}
+			if (BMessenger(each) == used)
+				window = each;
+			fallback = each;
+		}
+		if (window == NULL)
+			window = fallback;
+		if (window == NULL)
+			return;
+
+		AutoLock<BWindow> windowLock(window);
+		if (!windowLock.IsLocked() || window->PoseView() == NULL || window->TargetModel() == NULL)
+			return;
+		BPoseView* view = window->PoseView();
+		notice.AddRef("folder", window->TargetModel()->EntryRef());
+		PoseList* selection = view->SelectionList();
+		for (int32 i = 0; selection != NULL && i < selection->CountItems(); i++) {
+			BPose* pose = selection->ItemAt(i);
+			if (pose != NULL && pose->TargetModel() != NULL)
+				notice.AddRef("refs", pose->TargetModel()->EntryRef());
+		}
+		if (!notice.HasRef("refs")) {
+			const int32 count = std::min(view->CountItems(), (int32)2000);
+			for (int32 i = 0; i < count; i++) {
+				BPose* pose = view->PoseAtIndex(i);
+				if (pose != NULL && pose->TargetModel() != NULL)
+					notice.AddRef("shown", pose->TargetModel()->EntryRef());
+			}
+		}
+	}
+
+	std::string state(notice.FlattenedSize(), '\0');
+	if (notice.Flatten(&state[0], state.size()) != B_OK || (!always && state == sReported))
+		return;
+	sReported = state;
+	SendNotices(sen::cmd::kSelectionNotice, &notice);
+}
+
+
+/** The observer that asked for a file is told when it is selected: its window may not be the active one, and the folder may still be read. */
+void
+TTracker::SenAwaitShown(const BMessage* message)
+{
+	entry_ref file;
+	node_ref node;
+	if (message->FindRef("refs", &file) != B_OK || BEntry(&file).GetNodeRef(&node) != B_OK)
+		return;
+
+	bool shown = false;
+	{
+		AutoLock<WindowList> lock(&fWindowList);
+		for (int32 i = 0; !shown && i < fWindowList.CountItems(); i++) {
+			BContainerWindow* window = dynamic_cast<BContainerWindow*>(fWindowList.ItemAt(i));
+			if (window == NULL)
+				continue;
+			AutoLock<BWindow> windowLock(window);
+			PoseList* selection = windowLock.IsLocked() && window->PoseView() != NULL ? window->PoseView()->SelectionList() : NULL;
+			for (int32 j = 0; selection != NULL && j < selection->CountItems(); j++) {
+				BPose* pose = selection->ItemAt(j);
+				if (pose != NULL && pose->TargetModel() != NULL && *pose->TargetModel()->NodeRef() == node) {
+					BAutolock used(sSelectionLock);
+					sUsedWindow = BMessenger(window);
+					shown = true;
+				}
+			}
+		}
+	}
+
+	if (shown) {
+		SenReportSelection(true);
+		return;
+	}
+	const int32 tries = message->GetInt32("tries", 0);
+	if (tries > 0) {
+		BMessage again(*message);
+		again.ReplaceInt32("tries", tries - 1);
+		BMessageRunner::StartSending(be_app_messenger, &again, 200000, 1);
+	}
+}
+
+
+void
+TTracker::SenShowFile(const entry_ref* file)
+{
+	BEntry entry(file), parent;
+	entry_ref folder;
+	node_ref node, folderNode;
+	if (entry.GetNodeRef(&node) != B_OK || entry.GetParent(&parent) != B_OK || parent.GetRef(&folder) != B_OK || parent.GetNodeRef(&folderNode) != B_OK)
+		return;
+
+	BMessage await(kSenAwaitShown);
+	await.AddRef("refs", file);
+	await.AddInt32("tries", 25);
+	BMessageRunner::StartSending(be_app_messenger, &await, 200000, 1);
+
+	BMessenger used;
+	{
+		BAutolock lock(sSelectionLock);
+		used = sUsedWindow;
+	}
+
+	// With "single window browse" the window that is used shows the folder; else a folder has its own window (opened, or the open one comes forward)
+	if (TrackerSettings().SingleWindowBrowse()) {
+		AutoLock<WindowList> lock(&fWindowList);
+		if (FindContainerWindow(&folderNode) == NULL) {
+			for (int32 i = fWindowList.CountItems() - 1; i >= 0; i--) {
+				BContainerWindow* window = dynamic_cast<BContainerWindow*>(fWindowList.ItemAt(i));
+				// (a plain folder window: not the Desktop, not a query or an Open With window)
+				if (window == NULL || !(BMessenger(window) == used))
+					continue;
+				AutoLock<BWindow> windowLock(window);
+				Model* model = windowLock.IsLocked() ? window->TargetModel() : NULL;
+				if (model == NULL || model->IsDesktop() || !model->IsDirectory())
+					break;
+				BMessage show(kSwitchDirectory);
+				show.AddRef("refs", &folder);
+				window->PostMessage(&show);
+				window->Activate();
+				node_ref none;
+				SelectChildInParentSoon(&folder, &node, &none);
+				return;
+			}
+		}
+	}
+
+	BMessage open(B_REFS_RECEIVED);
+	open.AddRef("refs", &folder);
+	open.AddData("nodeRefToSelect", B_RAW_TYPE, &node, sizeof(node_ref));
+	PostMessage(&open);
+}
+
+
 bool
 TTracker::HandleSenMessage(BMessage* message)
 {
+	if (message->what == kSenCheckSelection) {
+		atomic_set(&sCheckPending, 0);
+		SenReportSelection(false);
+		return true;
+	}
+	if (message->what == kSenAwaitShown) {
+		SenAwaitShown(message);
+		return true;
+	}
+	if (message->what == sen::cmd::kReportSelection) {
+		SenReportSelection(true);
+		return true;
+	}
+	if (message->what == sen::cmd::kShowFile) {
+		entry_ref file;
+		if (message->FindRef("refs", &file) == B_OK)
+			SenShowFile(&file);
+		return true;
+	}
+
 	if (message->what == sen::cmd::kGetSelection) {
 		// the files that are selected in the window of Tracker that is active (the graph of SEN is centred on the first)
 		BMessage reply(B_REPLY);
