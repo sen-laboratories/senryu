@@ -8,9 +8,9 @@ resource app_version {
 	middle     = 0,
 	minor      = 0,
 	variety    = B_APPV_BETA,
-	internal   = 11,
+	internal   = 12,
 	short_info = "Akita",
-	long_info  = "Akita 1.0.0-beta.8, the Tracker of SEN\n"
+	long_info  = "Akita 1.0.0-beta.12, the Tracker of SEN\n"
 		"©1991-2001 Be, Inc.,\n"
 		"©2006-2026 Haiku, Inc.,\n"
 		"©2025-2026 SEN Labs e.U."
