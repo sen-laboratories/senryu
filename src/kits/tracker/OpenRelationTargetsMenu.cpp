@@ -730,7 +730,8 @@ status_t OpenRelationTargetsMenu::AddRelationTargetItems(uint32* targetCount)
 		BString name(pendingItem.GetString(sensei::key::kName, ""));
 		if (name.IsEmpty())
 			name = pendingItem.GetString("dc:title", key);
-		IconMenuItem* item = new IconMenuItem(TargetLabel(name).String(), new BMessage(itemMessage), entityType);
+		// (a relation whose items are of different kinds - a book or a film that a work is based on - says the type in each item)
+		IconMenuItem* item = new IconMenuItem(TargetLabel(name).String(), new BMessage(itemMessage), pendingItem.GetString(sen::conf::kMaterialiseAs, entityType));
 		item->SetTarget(be_app_messenger);
 		AddItem(item);
 		(*targetCount)++;
