@@ -784,8 +784,7 @@ PrepareCommonRelationFolder(BMessage* message, entry_ref* folderRef)
 	if (result != B_OK)
 		return result;
 
-	BString title("Relation types of ");
-	title << (int) sources.size() << " files (common)";
+	BString title = TrackerSenRelations::RelationTypesTitle(TrackerSenRelations::FilesInCommon(sources.size()));
 	BNode(&root).WriteAttrString(sen::attr::kFolderName, &title);
 
 	RelationFolders::FolderInfo info;
@@ -1118,8 +1117,7 @@ TTracker::PrepareRelationFolder(BMessage *message, entry_ref* relationDirRef)
 	// the title of the window of all the types: what the menu shows (the folders are the relation types)
 	if (result == B_OK) {
 		BNode root(&rootRelationDirEntry);
-		BString title("Relation types of ");
-		title << TrackerSenRelations::DisplayNameOf(srcRef);
+		BString title = TrackerSenRelations::RelationTypesTitle(TrackerSenRelations::DisplayNameOf(srcRef));
 		root.WriteAttrString(sen::attr::kFolderName, &title);
 	}
 

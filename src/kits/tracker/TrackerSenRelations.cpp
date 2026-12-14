@@ -57,6 +57,9 @@
 #include "RelationFolders.h"
 #include "TrackerSenLog.h"
 
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "TrackerSenRelations"
+
 bool
 TrackerSenRelations::ResolveRelation(const entry_ref* ref, BString* srcId,
 	BString* targetId)
@@ -233,7 +236,153 @@ PlaceInTarget(const BMessage& properties)
 	return place;
 }
 
+/** where the source of the title of a folder is given, if it is not one file (in the config that the entries are written with) */
+static const char* const kTitleSource = "akita:titleSource";
+
+
+/** the plural of the name of a type (`People`), which the entity types have in the MIME database; empty for the others */
+static BString
+PluralOf(const char* type)
+{
+	BString plural;
+	BPath path;
+	if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) == B_OK && path.Append("mime_db") == B_OK && path.Append(type) == B_OK) {
+		BNode mimeNode(path.Path());
+		if (mimeNode.InitCheck() == B_OK)
+			mimeNode.ReadAttrString(sen::attr::kPlural, &plural);
+	}
+	return plural;
+}
+
+
+/** whether all the relation files in a folder (and below it) say the same type of their target, which @p type then is */
+static bool
+HasOneTargetType(BDirectory& folder, BString* type)
+{
+	BEntry entry;
+	while (folder.GetNextEntry(&entry) == B_OK) {
+		if (entry.IsDirectory()) {
+			// (the folders of the directions of a relation, or of the items below an item)
+			BDirectory below(&entry);
+			if (below.InitCheck() != B_OK || !HasOneTargetType(below, type))
+				return false;
+			continue;
+		}
+		BNode node(&entry);
+		BString own;
+		if (node.InitCheck() != B_OK || node.ReadAttrString(sen::attr::kType, &own) != B_OK || own.IsEmpty() || (!type->IsEmpty() && *type != own))
+			return false;
+		*type = own;
+	}
+	return true;
+}
+
+
+/**
+ * The title of the folder of one relation: "→ Nearby Places of Stephansdom". The targets are named if all of them are of one type that has a plural, else the title says
+ * "relations". A relation that is named like its targets (Events, Source Institution) says their name once.
+ */
+static BString
+RelationTitle(const char* relation, const char* targetType, const BString& source)
+{
+	BString name(relation);
+	BString targets;
+	if (targetType != NULL && targetType[0] != '\0')
+		targets = PluralOf(targetType);
+
+	BString title;
+	if (targets.IsEmpty()) {
+		title = B_TRANSLATE("→ %relation% relations of %source%");
+	} else {
+		char one[B_MIME_TYPE_LENGTH];
+		one[0] = '\0';
+		BMimeType(targetType).GetShortDescription(one);
+		for (BString word : {targets, BString(one)}) {
+			if (word.IsEmpty())
+				continue;
+			if (name.ICompare(word) == 0) {
+				name = "";
+				break;
+			}
+			BString last(" ");
+			last << word;
+			if (name.IEndsWith(last)) {
+				name.Truncate(name.Length() - last.Length());
+				break;
+			}
+		}
+		title = name.IsEmpty() ? B_TRANSLATE("→ %targets% of %source%") : B_TRANSLATE("→ %relation% %targets% of %source%");
+	}
+	title.ReplaceFirst("%relation%", name);
+	title.ReplaceFirst("%targets%", targets);
+	// (last: a name of a file may hold anything)
+	title.ReplaceFirst("%source%", source);
+	return title;
+}
+
+
+/** names the targets in the title of a folder of one relation, now that they are in it; another folder (all relations, a subfolder) is left as it is */
+static void
+UpdateRelationTitle(const entry_ref& folderRef, const BMessage& relationConf)
+{
+	BNode node(&folderRef);
+	char folderType[B_MIME_TYPE_LENGTH];
+	BString old;
+	const char* relationType = relationConf.GetString(sen::key::kRelationType, "");
+	if (node.InitCheck() != B_OK || BNodeInfo(&node).GetType(folderType) != B_OK || strcmp(folderType, relationType) != 0
+			|| node.ReadAttrString(sen::attr::kFolderName, &old) != B_OK)
+		return;
+
+	BString source(relationConf.GetString(kTitleSource, ""));
+	entry_ref sourceRef;
+	if (source.IsEmpty() && relationConf.FindRef(sen::key::kSourceRef, &sourceRef) == B_OK)
+		source = TrackerSenRelations::DisplayNameOf(sourceRef);
+	if (source.IsEmpty())
+		return;
+
+	BDirectory folder(&folderRef);
+	BString targetType;
+	if (folder.InitCheck() != B_OK || !HasOneTargetType(folder, &targetType))
+		targetType = "";
+
+	const char* relationName = relationConf.GetString(sen::key::kRelationName, relationType);
+	BString title = RelationTitle(relationConf.GetString(sen::key::kRelationLabel, relationName), targetType.String(), source);
+	if (title != old)
+		node.WriteAttrString(sen::attr::kFolderName, &title);
+}
+
 }	// namespace
+
+
+BString
+TrackerSenRelations::AllRelationsTitle(const char* group, const BString& source)
+{
+	const bool ofGroup = group != NULL && group[0] != '\0';
+	BString title(ofGroup ? B_TRANSLATE("→ %group% relations of %source%") : B_TRANSLATE("→ All relations of %source%"));
+	title.ReplaceFirst("%group%", ofGroup ? group : "");
+	title.ReplaceFirst("%source%", source);
+	return title;
+}
+
+
+BString
+TrackerSenRelations::RelationTypesTitle(const BString& source)
+{
+	BString title(B_TRANSLATE("→ Relation types of %source%"));
+	title.ReplaceFirst("%source%", source);
+	return title;
+}
+
+
+BString
+TrackerSenRelations::FilesInCommon(int32 count)
+{
+	BString files(B_TRANSLATE("%count% files (common)"));
+	BString number;
+	number << count;
+	files.ReplaceFirst("%count%", number);
+	return files;
+}
 
 
 status_t
@@ -635,6 +784,7 @@ TrackerSenRelations::WriteTargetRelations(
 
 	} // relations loop
 
+	UpdateRelationTitle(*workingDirRef, *relationConf);
 	return B_OK;
 }
 
@@ -797,8 +947,8 @@ TrackerSenRelations::CreateRelationDirectory(
 	relationDir.GetEntry(&relationDirEntry);
 
 	// add a friendly display name
-	BString folderLabel(sourceName);
-	folderLabel << " → "  << relationLabel << " relations";
+	// (the targets are named when they are in the folder, see WriteTargetRelations)
+	BString folderLabel = RelationTitle(relationLabel, NULL, sourceName);
 	BNode relationNode(&relationDirEntry);
 
 	result = relationNode.InitCheck();
@@ -2060,8 +2210,7 @@ TrackerSenRelations::CreateLazyTypeFolderIn(const entry_ref& parentRef, const en
 	BEntry entry;
 	folder.GetEntry(&entry);
 	BNode node(&entry);
-	BString title(DisplayNameOf(sourceRef));
-	title << " → " << relationLabel << " relations";
+	BString title = RelationTitle(relationLabel, NULL, DisplayNameOf(sourceRef));
 	BNodeInfo info(&node);
 	if (info.InitCheck() == B_OK)
 		info.SetType(relationType);
@@ -2102,10 +2251,10 @@ TrackerSenRelations::MaterializeAll(const entry_ref& sourceRef, const char* view
 	if (result == B_OK)
 		result = path.Append("all");
 	const bool ofGroup = group != NULL && group[0] != '\0';
-	BString title(ofGroup ? group : "All");
-	title << " relations of " << DisplayNameOf(sourceRef);
-	BString folderName(title);
+	BString folderName(ofGroup ? group : "All");
+	folderName << " relations of " << DisplayNameOf(sourceRef);
 	folderName.ReplaceAll('/', '-');
+	BString title = AllRelationsTitle(group, DisplayNameOf(sourceRef));
 	if (result == B_OK)
 		result = path.Append(folderName.String());
 	if (result == B_OK)
@@ -2251,16 +2400,9 @@ TrackerSenRelations::MaterializeTypeOfSelection(const std::vector<entry_ref>& so
 	if (relationConfig.GetBool(sen::conf::kSelf, false))
 		return B_NOT_SUPPORTED;
 
-	BString sourceName;
-	sourceName << (int) sources.size() << " files";
 	// (a folder of the common view is named after the files and "common": it is not the folder of the relations of one of them)
-	BMessage config(relationConfig);
-	config.RemoveName(sen::key::kRelationLabel);
-	BString label(relationConfig.GetString(sen::key::kRelationName, relationType));
-	label << " (common)";
-	config.AddString(sen::key::kRelationLabel, label);
-
-	result = CreateRelationDirectory(viewId, "", sourceName.String(), relationType, &config, typeDirRef);
+	const BString sourceName = FilesInCommon(sources.size());
+	result = CreateRelationDirectory(viewId, "", sourceName.String(), relationType, &relationConfig, typeDirRef);
 	if (result != B_OK)
 		return result;
 
@@ -2271,6 +2413,7 @@ TrackerSenRelations::MaterializeTypeOfSelection(const std::vector<entry_ref>& so
 	BMessage fileConfig(relationConfig);
 	fileConfig.AddString(sen::key::kRelationType, relationType);
 	fileConfig.AddString(sen::key::kSourceId, "");
+	fileConfig.AddString(kTitleSource, sourceName);
 	entry_ref workingRef(*typeDirRef), openRef(*typeDirRef);
 	result = WriteTargetRelations(&list, &fileConfig, &workingRef, &openRef);
 	if (result != B_OK)

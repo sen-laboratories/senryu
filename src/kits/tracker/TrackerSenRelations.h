@@ -99,6 +99,11 @@ public:
 	/** The name to show for a file (the title of a window...): its title (dc:title), the short description of a MIME type (the
 	 *  file of a type in the MIME database is named like the type), else its file name. The same as the SEN server gives targets. */
 	static BString	DisplayNameOf(const entry_ref& ref);
+
+	/** The titles of the windows of relations. Each starts with an arrow, so that such a window is seen at once to be one; the words around the names are translated. */
+	static BString	AllRelationsTitle(const char* group, const BString& source);	///< all of a file, or of one group of them
+	static BString	RelationTypesTitle(const BString& source);
+	static BString	FilesInCommon(int32 count);										///< the source of a view of several files
 	/**
 	 * Whether this folder must never be deleted, renamed or moved away: the Default context (`~/config/settings/sen/contexts/default`: it stands for every file, and what is made new
 	 * without a context belongs to it) and the folder of the contexts that holds it. @p reason gets what is said to the user.

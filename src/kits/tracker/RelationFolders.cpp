@@ -215,11 +215,10 @@ RelationFolders::SourceChanged(const node_ref& source, const entry_ref* renamedT
 		BNode folder(&titled.ref);
 		BString title;
 		if (folder.ReadAttrString(sen::attr::kFolderName, &title) == B_OK) {
-			// the old name stands at the start ("x → Citation relations") or at the end ("All relations of x")
-			if (title.StartsWith(titled.name))
-				title.Remove(0, titled.name.Length()).Prepend(name);
-			else if (title.EndsWith(titled.name))
-				title.Truncate(title.Length() - titled.name.Length()).Append(name);
+			// the old name is the last thing in the title ("→ All relations of x"), but a translation may put it elsewhere
+			const int32 at = title.FindLast(titled.name);
+			if (at >= 0)
+				title.Remove(at, titled.name.Length()).Insert(name, at);
 			folder.WriteAttrString(sen::attr::kFolderName, &title);
 		}
 		titled.name = name;
