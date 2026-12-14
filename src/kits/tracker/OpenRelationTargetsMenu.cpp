@@ -57,8 +57,14 @@ static BString
 TargetLabel(const BString& name)
 {
 	BString label(name);
-	be_plain_font->TruncateString(&label, B_TRUNCATE_END, be_plain_font->Size() * 32);
-	return label;
+	// (the mark of a retracted work stays at the end of a label that is cut)
+	BString mark(" (retracted)");
+	if (label.EndsWith(mark))
+		label.Truncate(label.Length() - mark.Length());
+	else
+		mark = "";
+	be_plain_font->TruncateString(&label, B_TRUNCATE_END, be_plain_font->Size() * 32 - be_plain_font->StringWidth(mark.String()));
+	return label << mark;
 }
 
 

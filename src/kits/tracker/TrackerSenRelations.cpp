@@ -195,11 +195,18 @@ RelationFileName(const char* title)
 {
 	static const int32 kMaxChars = 100;
 	BString name(title);
-	if (name.CountChars() > kMaxChars) {
-		name.TruncateChars(kMaxChars - 1);
+	// (the mark of a retracted work stays at the end of a name that is cut)
+	BString mark(" (retracted)");
+	if (name.EndsWith(mark))
+		name.Truncate(name.Length() - mark.Length());
+	else
+		mark = "";
+	if (name.CountChars() + mark.CountChars() > kMaxChars) {
+		name.TruncateChars(kMaxChars - 1 - mark.CountChars());
 		name.Trim();
 		name << B_UTF8_ELLIPSIS;
 	}
+	name << mark;
 	name.ReplaceAll('/', '\\');
 	return name;
 }
@@ -892,8 +899,13 @@ TrackerSenRelations::DisplayNameOf(const entry_ref& ref)
 	BString name;
 	if (node.InitCheck() == B_OK) {
 		for (const char* attribute : {"dc:title", "META:S:DESC"}) {
-			if (node.ReadAttrString(attribute, &name) == B_OK && !name.IsEmpty())
+			if (node.ReadAttrString(attribute, &name) == B_OK && !name.IsEmpty()) {
+				// (a retracted work is said so after its title, which has no mark: bibo:status says it)
+				BString status;
+				if (node.ReadAttrString("bibo:status", &status) == B_OK && status == "retracted" && !name.EndsWith(" (retracted)"))
+					name << " (retracted)";
 				return name;
+			}
 		}
 	}
 	return BString(ref.name);

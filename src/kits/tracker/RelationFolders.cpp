@@ -136,7 +136,8 @@ public:
 			case B_ATTR_CHANGED:
 			{
 				const char* attribute = message->GetString("attr", NULL);
-				if (attribute != NULL && (strcmp(attribute, "dc:title") == 0 || strcmp(attribute, "META:S:DESC") == 0))
+				if (attribute != NULL && (strcmp(attribute, "dc:title") == 0 || strcmp(attribute, "META:S:DESC") == 0
+						|| strcmp(attribute, "bibo:status") == 0))
 					fFolders->SourceChanged(node, NULL);
 				fFolders->AttributesChanged(node, attribute);
 				break;
