@@ -255,20 +255,23 @@ PluralOf(const char* type)
 }
 
 
-/** whether all the relation files in a folder (and below it) say the same type of their target, which @p type then is */
+/** whether all the relation files in a folder (and below it) say the same type of their target, which @p type then is; @p labels, if given, gets the labels that the files show */
 static bool
-HasOneTargetType(BDirectory& folder, BString* type)
+HasOneTargetType(BDirectory& folder, BString* type, std::set<BString>* labels = NULL)
 {
 	BEntry entry;
 	while (folder.GetNextEntry(&entry) == B_OK) {
 		if (entry.IsDirectory()) {
 			// (the folders of the directions of a relation, or of the items below an item)
 			BDirectory below(&entry);
-			if (below.InitCheck() != B_OK || !HasOneTargetType(below, type))
+			if (below.InitCheck() != B_OK || !HasOneTargetType(below, type, labels))
 				return false;
 			continue;
 		}
 		BNode node(&entry);
+		BString shown;
+		if (labels != NULL && node.InitCheck() == B_OK && node.ReadAttrString(sen::attr::kRelationLabel, &shown) == B_OK && !shown.IsEmpty())
+			labels->insert(shown);
 		BString own;
 		if (node.InitCheck() != B_OK || node.ReadAttrString(sen::attr::kType, &own) != B_OK || own.IsEmpty() || (!type->IsEmpty() && *type != own))
 			return false;
@@ -279,8 +282,36 @@ HasOneTargetType(BDirectory& folder, BString* type)
 
 
 /**
- * The title of the folder of one relation: "→ Nearby Places of Stephansdom". The targets are named if all of them are of one type that has a plural, else the title says
- * "relations". A relation that is named like its targets (Events, Source Institution) says their name once.
+ * The label of a relation in the title of its folder. The title reads from the targets to the source ("Labels associated with Reflection", "Works cited by Paper"), so it
+ * takes the label of the OPPOSITE direction of what the items show ("cites"): the opposite one of the type (or of its kind, "lists" and "listed in"), the same where there is
+ * none (associated with, friend of). Without items (the folder is just made) the label of the forward direction; then the name of the type.
+ */
+static BString
+TitleLabel(const BMessage& config, const std::set<BString>& shown, const char* name)
+{
+	BMessage forward, inverse, kinds;
+	config.FindMessage(sen::conf::kRelation, &forward);
+	config.FindMessage(sen::conf::kInverse, &inverse);
+	const BString forwardLabel(forward.GetString(sen::attr::kRelationLabel, ""));
+	const BString inverseLabel(inverse.GetString(sen::attr::kRelationLabel, ""));
+	if (shown.size() == 1) {
+		const BString& one = *shown.begin();
+		if (config.FindMessage(sen::conf::kKindLabels, &kinds) == B_OK && kinds.HasString(one.String()))
+			return BString(kinds.GetString(one.String(), ""));
+		if (one == forwardLabel && !inverseLabel.IsEmpty())
+			return inverseLabel;
+		if (one == inverseLabel && !forwardLabel.IsEmpty())
+			return forwardLabel;
+		return one;
+	}
+	return forwardLabel.IsEmpty() ? BString(name) : forwardLabel;
+}
+
+
+/**
+ * The title of the folder of one relation: "→ Places nearby Stephansdom", "→ Labels associated with Reflection": the targets (the plural name of their type, if all of
+ * them are of one type that has one), the label of the relation, the source. Without that, the targets are "Items". A label that names the targets like they are named
+ * (Events, Source Institution) says their name once: "→ Events of X", "→ Source Institutions of X".
  */
 static BString
 RelationTitle(const char* relation, const char* targetType, const BString& source)
@@ -292,8 +323,9 @@ RelationTitle(const char* relation, const char* targetType, const BString& sourc
 
 	BString title;
 	if (targets.IsEmpty()) {
-		title = B_TRANSLATE("→ %relation% relations of %source%");
+		title = B_TRANSLATE("→ Items %relation% %source%");
 	} else {
+		bool named = false;	// the label ends with the name of the targets, which is left out of it
 		char one[B_MIME_TYPE_LENGTH];
 		one[0] = '\0';
 		BMimeType(targetType).GetShortDescription(one);
@@ -308,10 +340,16 @@ RelationTitle(const char* relation, const char* targetType, const BString& sourc
 			last << word;
 			if (name.IEndsWith(last)) {
 				name.Truncate(name.Length() - last.Length());
+				named = true;
 				break;
 			}
 		}
-		title = name.IsEmpty() ? B_TRANSLATE("→ %targets% of %source%") : B_TRANSLATE("→ %relation% %targets% of %source%");
+		if (name.IsEmpty())
+			title = B_TRANSLATE("→ %targets% of %source%");
+		else if (named)
+			title = B_TRANSLATE("→ %relation% %targets% of %source%");
+		else
+			title = B_TRANSLATE("→ %targets% %relation% %source%");
 	}
 	title.ReplaceFirst("%relation%", name);
 	title.ReplaceFirst("%targets%", targets);
@@ -342,11 +380,16 @@ UpdateRelationTitle(const entry_ref& folderRef, const BMessage& relationConf)
 
 	BDirectory folder(&folderRef);
 	BString targetType;
-	if (folder.InitCheck() != B_OK || !HasOneTargetType(folder, &targetType))
+	std::set<BString> shown;
+	if (folder.InitCheck() != B_OK || !HasOneTargetType(folder, &targetType, &shown))
 		targetType = "";
 
 	const char* relationName = relationConf.GetString(sen::key::kRelationName, relationType);
-	BString title = RelationTitle(relationConf.GetString(sen::key::kRelationLabel, relationName), targetType.String(), source);
+	BString label(relationConf.GetString(sen::key::kRelationLabel, relationName));
+	// (a label of its own, the part of a relation that a group of it shows, is kept)
+	if (label == relationName)
+		label = TitleLabel(relationConf, shown, relationName);
+	BString title = RelationTitle(label.String(), targetType.String(), source);
 	if (title != old)
 		node.WriteAttrString(sen::attr::kFolderName, &title);
 }
@@ -902,10 +945,12 @@ TrackerSenRelations::CreateRelationDirectory(
 	entry_ref* relationDirRef)
 {
 	const char* relationName = relationConfig->GetString(sen::key::kRelationName, relationType);	// fall back
-	const char* relationLabel = relationConfig->GetString(sen::key::kRelationLabel, relationName);
+	BString relationLabel(relationConfig->GetString(sen::key::kRelationLabel, relationName));
+	if (relationLabel == relationName)
+		relationLabel = TitleLabel(*relationConfig, std::set<BString>(), relationName);
 
 	PRINT(("* creating relation dir for relation '%s' with name '%s' and label '%s'...\n",
-			relationType, relationName, relationLabel));
+			relationType, relationName, relationLabel.String()));
 
 	status_t result;
 	BPath relationsDirPath;
@@ -948,7 +993,7 @@ TrackerSenRelations::CreateRelationDirectory(
 
 	// add a friendly display name
 	// (the targets are named when they are in the folder, see WriteTargetRelations)
-	BString folderLabel = RelationTitle(relationLabel, NULL, sourceName);
+	BString folderLabel = RelationTitle(relationLabel.String(), NULL, sourceName);
 	BNode relationNode(&relationDirEntry);
 
 	result = relationNode.InitCheck();
@@ -2190,7 +2235,9 @@ TrackerSenRelations::CreateLazyTypeFolderIn(const entry_ref& parentRef, const en
 		return result;
 
 	const char* relationName = relationConfig.GetString(sen::key::kRelationName, relationType);
-	const char* relationLabel = relationConfig.GetString(sen::key::kRelationLabel, relationName);
+	BString relationLabel(relationConfig.GetString(sen::key::kRelationLabel, relationName));
+	if (relationLabel == relationName)
+		relationLabel = TitleLabel(relationConfig, std::set<BString>(), relationName);
 	BString folderName(relationName);
 	folderName.ReplaceAll('/', '\\');
 	if (folderName.IsEmpty() || folderName[0] == '.')
@@ -2210,7 +2257,7 @@ TrackerSenRelations::CreateLazyTypeFolderIn(const entry_ref& parentRef, const en
 	BEntry entry;
 	folder.GetEntry(&entry);
 	BNode node(&entry);
-	BString title = RelationTitle(relationLabel, NULL, DisplayNameOf(sourceRef));
+	BString title = RelationTitle(relationLabel.String(), NULL, DisplayNameOf(sourceRef));
 	BNodeInfo info(&node);
 	if (info.InitCheck() == B_OK)
 		info.SetType(relationType);
