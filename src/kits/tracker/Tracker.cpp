@@ -604,6 +604,13 @@ TTracker::MessageReceived(BMessage* message)
 			break;
 		}
 
+		case kRebuildAddOnMenus:
+		{
+			AutoLock<WindowList> lock(&fWindowList);
+			PostMessageToAllContainerWindows(*message);
+			break;
+		}
+
 		case kUpdateThumbnail:
 		{
 			// message passed from generator thread

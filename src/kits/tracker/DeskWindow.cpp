@@ -586,12 +586,11 @@ BDeskWindow::MessageReceived(BMessage* message)
 			InitAddOnsList(true);
 			ApplyShortcutPreferences(true);
 
-			// a Tracker add-on may have loaded/unloaded
-			TTracker* tracker = dynamic_cast<TTracker*>(be_app);
-			if (tracker != NULL) {
-				BMessage message(kRebuildAddOnMenus);
-				tracker->PostMessageToAllContainerWindows(message);
-			}
+			// a Tracker add-on may have loaded/unloaded: the Tracker tells all
+			// windows, as it holds the lock of the window list for that (here
+			// this window is locked already, and everywhere else the list is
+			// locked first and the windows second)
+			be_app->PostMessage(kRebuildAddOnMenus);
 			break;
 		}
 
