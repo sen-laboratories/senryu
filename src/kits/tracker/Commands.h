@@ -61,6 +61,7 @@ const uint32 kOpenSelfRelations = 'Tosr';		// ditto
 const uint32 kRevealLocation = 'Trvl';			// the selected entities (or the files that a relation view stands for) are shown in their folder, in a Library if they are in one
 const uint32 kRevealSource = 'Trvs';			// the file that the selected relation entries come from is shown in its folder
 const uint32 kRevealTarget = 'Trvt';			// what opening the selection would show is shown in its folder: the target of a relation entry, the publication of a Reference
+const uint32 kMoveToContext = 'Tmtc';			// the selected entities go from their context to another one: the association and the file in the Library
 const uint32 kCopyToLibrary = 'Tctl';			// the items of a relation whose items are entities (the events of a calendar) become files of their own, in the Library
 
 const uint32 kCloseAllWindows = 'Tall';

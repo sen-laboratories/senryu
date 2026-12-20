@@ -2353,7 +2353,7 @@ RemoveLibraryItems(BMenu* parent)
 {
 	for (int32 index = parent->CountItems() - 1; index >= 0; index--) {
 		BMenuItem* item = parent->ItemAt(index);
-		if (item != NULL && (item->Command() == kCopyToLibrary || item->Command() == kRevealLocation || item->Command() == kRevealSource || item->Command() == kRevealTarget
+		if (item != NULL && (item->Command() == kCopyToLibrary || item->Command() == kMoveToContext || item->Command() == kRevealLocation || item->Command() == kRevealSource || item->Command() == kRevealTarget
 				|| dynamic_cast<LibrarySeparatorItem*>(item) != NULL)) {
 			delete parent->RemoveItem(index);
 		}
@@ -2634,10 +2634,10 @@ BContainerWindow::SetupOpenRelationsMenu(BMenu* parent, const entry_ref* ref)
 		group.push_back(reveal);
 	}
 	// (without another context there is nothing to add to: the item is there, greyed out)
+	// (a context that has all the selected entities already is greyed out; the items of a relation, which are not entities yet, are not known to be anywhere)
+	const std::set<std::string> holding = (anyItem || !anyEntity) ? std::set<std::string>() : ContextsHolding(entities, names);
 	if (anyItem || anyEntity) {
 		BMenu* contexts = new BMenu(B_TRANSLATE("Add to Library"));
-		// (a context that has all the selected entities already is greyed out; the items of a relation, which are not entities yet, are not known to be anywhere)
-		const std::set<std::string> holding = anyItem ? std::set<std::string>() : ContextsHolding(entities, names);
 		for (const std::string& name : names) {
 			BMessage* add = new BMessage(kCopyToLibrary);
 			add->AddString(sen::key::kContext, name.c_str());
@@ -2651,6 +2651,23 @@ BContainerWindow::SetupOpenRelationsMenu(BMenu* parent, const entry_ref* ref)
 		copyItem->SetTarget(PoseView());
 		copyItem->SetEnabled(!names.empty());
 		group.push_back(copyItem);
+	}
+	// Move to context, below it: an entity goes from its context to another one (the association and the file in the Library). The items of a relation are no entities yet: there is nothing to
+	// move. The submenu names the context; choosing the menu itself does nothing.
+	if (anyEntity && !anyItem) {
+		BMenu* contexts = new BMenu(B_TRANSLATE("Move to context"));
+		for (const std::string& name : names) {
+			BMessage* move = new BMessage(kMoveToContext);
+			move->AddString(sen::key::kContext, name.c_str());
+			BMenuItem* contextItem = new ContextMenuItem(name.c_str(), move, name == current);
+			contextItem->SetTarget(PoseView());
+			contextItem->SetEnabled(holding.count(name) == 0);
+			contexts->AddItem(contextItem);
+		}
+		BMenuItem* moveItem = new BMenuItem(contexts, new BMessage(kMoveToContext));
+		moveItem->SetTarget(PoseView());
+		moveItem->SetEnabled(!names.empty());
+		group.push_back(moveItem);
 	}
 	if (!group.empty()) {
 		int32 groupIndex = std::min(menuIndex + 3, parent->CountItems());

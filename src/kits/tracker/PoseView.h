@@ -519,6 +519,12 @@ protected:
 	 */
 	status_t AddSelectionToLibrary(const char* context);
 	/**
+	 * The selected entities are moved to a context (kMoveToContext, "Move to context"): they are associated with it and no longer with the other contexts, and a file that is in a Library
+	 * (that of any context) is moved into the folder of its type in the Library of @p context. A file that is not in a Library stays where it is. A file of that name that is there already
+	 * is left alone, nothing of it changes.
+	 */
+	status_t MoveSelectionToContext(const char* context);
+	/**
 	 * Makes the entities of the items of a relation whose items are entities (the events of a calendar) in @p folder, the place where they were dropped (a thread of its own: the plugin
 	 * is started). Tells when an item could not be made. The files appear in the folder as any file does.
 	 */

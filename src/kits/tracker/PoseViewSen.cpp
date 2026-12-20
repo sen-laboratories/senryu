@@ -78,6 +78,7 @@ All rights reserved.
 #include <sen/SenContexts.h>
 #include <sen/Sen.h>
 #include <sen/SenLibrary.h>
+#include <sen/SenLookup.h>
 #include <sen/Sensei.h>
 
 #undef B_TRANSLATION_CONTEXT
@@ -522,6 +523,7 @@ BPoseView::HandleSenMessage(BMessage* message)
 		case kOpenRelations:
 		case kOpenSelfRelations:
 		case kCopyToLibrary:
+		case kMoveToContext:
 		case kRevealLocation:
 		case kRevealSource:
 		case kRevealTarget:
@@ -573,6 +575,12 @@ BPoseView::HandleSenMessage(BMessage* message)
 					break;
 			}
 			result = AddSelectionToLibrary(message->GetString(sen::key::kContext, (const char*)NULL));
+			break;
+
+		case kMoveToContext:
+			// (the submenu names the context; the item itself has nothing to move to)
+			if (message->HasString(sen::key::kContext))
+				result = MoveSelectionToContext(message->GetString(sen::key::kContext, ""));
 			break;
 
 		case kRevealLocation:
@@ -1005,6 +1013,176 @@ BPoseView::AddSelectionToLibrary(const char* context)
 			text = already == 1 ? B_TRANSLATE("It is in that Library already.") : B_TRANSLATE("They are in that Library already.");
 		} else {
 			text = B_TRANSLATE("The items could not be added.");
+		}
+		notification.SetContent(text);
+		notification.Send();
+	}).detach();
+	return B_OK;
+}
+
+
+/** The folder of a context in the settings and its `SEN:ID` (empty if it has none: nothing is associated with it yet). */
+static bool
+ContextFolder(const std::string& name, entry_ref* ref, BString* id)
+{
+	BPath path;
+	if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) != B_OK || path.Append("sen") != B_OK || path.Append(sen::config::kContextsDir) != B_OK
+			|| path.Append(name.c_str()) != B_OK || get_ref_for_path(path.Path(), ref) != B_OK)
+		return false;
+	id->SetTo("");
+	BNode node(path.Path());
+	node.ReadAttrString(sen::attr::kId, id);
+	return true;
+}
+
+
+status_t
+BPoseView::MoveSelectionToContext(const char* context)
+{
+	if (context == NULL || context[0] == '\0' || strcmp(context, sen::config::kContextDefault) == 0)
+		return B_BAD_VALUE;
+
+	std::vector<entry_ref> entities;
+	for (int32 index = 0; index < CountSelected(); index++) {
+		const entry_ref* ref = fSelectionList->ItemAt(index)->TargetModel()->ResolveIfLink()->EntryRef();
+		// (a file in a view of relations stands for its relation: it is the target that is moved)
+		const entry_ref target = TrackerSenRelations::RelationTargetOrSelf(ref);
+		if (TrackerSenRelations::IsEntityFile(target))
+			entities.push_back(target);
+	}
+	if (entities.empty())
+		return B_NOT_SUPPORTED;
+	if (!be_roster->IsRunning(sen::kServerSignature))
+		return B_NOT_ALLOWED;
+
+	const BString contextName(context);
+	std::thread([entities, contextName]() {
+		std::vector<std::string> names;
+		std::string current;
+		sen::contexts::List(&names, &current);
+
+		// the contexts by their ids: what an entity is associated with is a list of ids
+		std::map<std::string, std::string> contextOfId;
+		for (const std::string& name : names) {
+			entry_ref folder;
+			BString id;
+			if (name != sen::config::kContextDefault && ContextFolder(name, &folder, &id) && !id.IsEmpty())
+				contextOfId[id.String()] = name;
+		}
+		entry_ref contextRef;
+		BString contextId;
+		if (!ContextFolder(contextName.String(), &contextRef, &contextId)) {
+			BNotification notification(B_ERROR_NOTIFICATION);
+			notification.SetGroup("Akita");
+			notification.SetTitle(B_TRANSLATE("Move to context"));
+			notification.SetContent(B_TRANSLATE("That context is not there any more."));
+			notification.Send();
+			return;
+		}
+
+		BMessenger server(sen::kServerSignature);
+		int32 moved = 0, already = 0, failed = 0;
+		const int32 total = (int32)entities.size();
+
+		for (const entry_ref& entity : entities) {
+			BString type;
+			TrackerSenRelations::IsEntityFile(entity, &type);
+
+			// the contexts that it is associated with now
+			BNode node(&entity);
+			std::vector<std::string> ids;
+			sen::lookup::TargetIds(node, &ids, sen::attr::kMeta);
+			bool associated = false;
+			std::vector<std::string> others;
+			for (const std::string& id : ids) {
+				const auto found = contextOfId.find(id);
+				if (found == contextOfId.end())
+					continue;		// (a label, a topic: not ours to change)
+				if (found->second == contextName.String())
+					associated = true;
+				else
+					others.push_back(id);
+			}
+
+			// where it is: a file in a Library (of any context, the default one too) goes into the folder of its type in the Library of the context
+			entry_ref targetFolder;
+			if (sen::library::FolderFor(type.String(), &targetFolder, contextName.String(), true) != B_OK) {
+				failed++;
+				continue;
+			}
+			BEntry entry(&entity);
+			BEntry parent;
+			entry_ref parentRef;
+			if (entry.GetParent(&parent) != B_OK || parent.GetRef(&parentRef) != B_OK) {
+				failed++;
+				continue;
+			}
+			const bool inTarget = parentRef == targetFolder;
+			bool inLibrary = inTarget;
+			for (size_t at = 0; !inLibrary && at < names.size(); at++) {
+				entry_ref folder;
+				inLibrary = sen::library::FolderFor(type.String(), &folder, names[at].c_str(), false) == B_OK && folder == parentRef;
+			}
+
+			entry_ref now(entity);
+			if (inLibrary && !inTarget) {
+				BDirectory directory(&targetFolder);
+				status_t result = entry.MoveTo(&directory);		// (a file of that name that is there stays: nothing changes then)
+				if (result == B_FILE_EXISTS) {
+					already++;
+					continue;
+				}
+				if (result != B_OK || entry.GetRef(&now) != B_OK) {
+					failed++;
+					continue;
+				}
+			}
+
+			// the association: with the context, and no longer with the others
+			bool done = true;
+			if (!associated) {
+				BMessage add(sen::cmd::kRelationAdd), answer;
+				add.AddString(sen::key::kRelationType, sen::mime::kAssociationRelation);
+				add.AddRef(sen::key::kSourceRef, &now);
+				add.AddRef(sen::key::kTargetRef, &contextRef);
+				done = server.SendMessage(&add, &answer, 10000000, 10000000) == B_OK && answer.GetInt32(sen::key::kStatus, 0) < 400;
+			}
+			for (const std::string& id : others) {
+				BMessage remove(sen::cmd::kRelationRemove), answer;
+				remove.AddRef(sen::key::kSourceRef, &now);
+				remove.AddString(sen::key::kRelationType, sen::mime::kAssociationRelation);
+				remove.AddString(sen::key::kTargetId, id.c_str());
+				if (server.SendMessage(&remove, &answer, 10000000, 10000000) != B_OK || answer.GetInt32(sen::key::kStatus, 0) >= 400)
+					done = false;
+			}
+			if (!done)
+				failed++;
+			else if (inTarget && associated && others.empty())
+				already++;
+			else
+				moved++;
+		}
+
+		BNotification notification(failed == 0 ? B_INFORMATION_NOTIFICATION : B_ERROR_NOTIFICATION);
+		notification.SetGroup("Akita");
+		notification.SetTitle(B_TRANSLATE("Move to context"));
+		BString text;
+		if (moved > 0) {
+			text.SetToFormat(B_TRANSLATE("%d of %d moved to %s."), (int)moved, (int)total, contextName.String());
+			if (already > 0) {
+				BString more;
+				more.SetToFormat(B_TRANSLATE(" %d were there already."), (int)already);
+				text << more;
+			}
+			if (failed > 0) {
+				BString more;
+				more.SetToFormat(B_TRANSLATE(" %d could not be moved."), (int)failed);
+				text << more;
+			}
+		} else if (already > 0 && failed == 0) {
+			text = already == 1 ? B_TRANSLATE("It is in that context already.") : B_TRANSLATE("They are in that context already.");
+		} else {
+			text = B_TRANSLATE("The items could not be moved.");
 		}
 		notification.SetContent(text);
 		notification.Send();
