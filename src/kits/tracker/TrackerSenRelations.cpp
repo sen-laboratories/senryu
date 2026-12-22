@@ -311,14 +311,18 @@ TitleLabel(const BMessage& config, const std::set<BString>& shown, const char* n
 /**
  * The title of the folder of one relation: "→ Places nearby Stephansdom", "→ Labels associated with Reflection": the targets (the plural name of their type, if all of
  * them are of one type that has one), the label of the relation, the source. Without that, the targets are "Items". A label that names the targets like they are named
- * (Events, Source Institution) says their name once: "→ Events of X", "→ Source Institutions of X".
+ * (Events, Source Institution) says their name once: "→ Events of X", "→ Source Institutions of X". A relation may name what a direction lists itself (@p listed, the
+ * files of a Reference are its Publications, whatever their types are): "→ Publications of X".
  */
 static BString
-RelationTitle(const char* relation, const char* targetType, const BString& source)
+RelationTitle(const char* relation, const char* targetType, const BString& source, const char* listed = NULL)
 {
 	BString name(relation);
 	BString targets;
-	if (targetType != NULL && targetType[0] != '\0')
+	if (listed != NULL && listed[0] != '\0') {
+		targets = listed;
+		name = "";
+	} else if (targetType != NULL && targetType[0] != '\0')
 		targets = PluralOf(targetType);
 
 	BString title;
@@ -328,7 +332,8 @@ RelationTitle(const char* relation, const char* targetType, const BString& sourc
 		bool named = false;	// the label ends with the name of the targets, which is left out of it
 		char one[B_MIME_TYPE_LENGTH];
 		one[0] = '\0';
-		BMimeType(targetType).GetShortDescription(one);
+		if (!name.IsEmpty())
+			BMimeType(targetType).GetShortDescription(one);
 		for (BString word : {targets, BString(one)}) {
 			if (word.IsEmpty())
 				continue;
@@ -389,7 +394,12 @@ UpdateRelationTitle(const entry_ref& folderRef, const BMessage& relationConf)
 	// (a label of its own, the part of a relation that a group of it shows, is kept)
 	if (label == relationName)
 		label = TitleLabel(relationConf, shown, relationName);
-	BString title = RelationTitle(label.String(), targetType.String(), source);
+	// (the items show the opposite direction, which may say what it lists)
+	BMessage inverse;
+	const char* listed = NULL;
+	if (relationConf.FindMessage(sen::conf::kInverse, &inverse) == B_OK && shown.count(BString(inverse.GetString(sen::attr::kRelationLabel, ""))) > 0)
+		listed = inverse.GetString(sen::attr::kPlural, NULL);
+	BString title = RelationTitle(label.String(), targetType.String(), source, listed);
 	if (title != old)
 		node.WriteAttrString(sen::attr::kFolderName, &title);
 }
