@@ -29,6 +29,7 @@
 #include "TrackerSenRelations.h"
 
 #include <sen/Sen.h>
+#include <sen/SenContexts.h>
 #include <sen/SenOntoCore.h>
 #include <sen/Sensei.h>
 #include "AutoLock.h"
@@ -867,6 +868,12 @@ status_t TTracker::CreateNewAssociationEntity(const char* associationEntityType,
 		newClass << "(Unknown Classification Type)";
 	}
 	msgGetClassEntity.AddString(sen::key::kName, newClass);
+
+	// it is made where the work is done: in the current context
+	std::vector<std::string> contexts;
+	std::string currentContext;
+	sen::contexts::List(&contexts, &currentContext);
+	msgGetClassEntity.AddString(sen::key::kContext, currentContext.c_str());
 
 	BMessage msgClassReply;
 	BMessenger senMsgr(sen::kServerSignature);

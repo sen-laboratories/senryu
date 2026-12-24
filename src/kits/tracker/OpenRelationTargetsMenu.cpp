@@ -15,6 +15,7 @@
 #include "RelationContext.h"
 #include "SpinnerMenuItem.h"
 #include <sen/Sen.h>
+#include <sen/SenContexts.h>
 #include <sen/Sensei.h>
 #include "MimeTypes.h"
 #include "StopWatch.h"
@@ -39,6 +40,7 @@
 #include <Volume.h>
 #include <VolumeRoster.h>
 
+#include <algorithm>
 #include <map>
 #include <stdlib.h>
 #include <stdio.h>
@@ -50,6 +52,84 @@
 
 /** set on the nodes below the top level of a self relation: they are not grouped by kind again */
 static const char* const kNestedLevel = "SEN:nestedLevel";
+
+
+namespace {
+
+/** the most targets of an association that are listed, of the current context and of the others each; the rest is in "More..." */
+static const size_t kMaxAssociations = 30;
+
+/** a classification that a file can be associated with, and the context that it is kept in (of a context: itself) */
+struct AssociationChoice {
+	std::string	name;
+	std::string	context;
+	std::string	type;
+	entry_ref	ref;
+};
+
+/** asks the server for the classifications of a type, in the context that the request names; B_OK with none if the context has none */
+static status_t
+FindClassifications(BMessenger& server, const BString& type, const char* context, std::vector<AssociationChoice>* choices)
+{
+	BMessage find(sen::cmd::kClassificationFind);
+	find.AddString(sen::key::kType, type);
+	if (context != NULL)
+		find.AddString(sen::key::kContext, context);
+
+	BMessage reply;
+	status_t result = server.SendMessage(&find, &reply, 5000000, 5000000);
+	if (result != B_OK)
+		return result;
+
+	entry_ref ref;
+	for (int32 index = 0; reply.FindRef("refs", index, &ref) == B_OK; index++) {
+		const char* found = reply.GetString("types", index, "");
+		if (*found == '\0')
+			continue;
+		AssociationChoice choice;
+		choice.name = ref.name;
+		choice.context = context != NULL ? context : ref.name;
+		choice.type = found;
+		choice.ref = ref;
+		choices->push_back(choice);
+	}
+	return B_OK;
+}
+
+/** those of the current context, and those of all others, each in the order of their names */
+static void
+CollectAssociationChoices(BMessenger& server, const BString& type, std::vector<AssociationChoice>* current,
+	std::vector<AssociationChoice>* others)
+{
+	std::vector<std::string> contexts;
+	std::string currentContext;
+	sen::contexts::List(&contexts, &currentContext);
+
+	std::vector<AssociationChoice> all;
+	if (type == sen::mime::kContext) {
+		// (the contexts are no classifications that are kept in a context: they are asked for once)
+		FindClassifications(server, type, NULL, &all);
+		// (the default context means everything: nothing is ever associated with it)
+		all.erase(std::remove_if(all.begin(), all.end(), [](const AssociationChoice& choice) {
+			return choice.name == sen::config::kContextDefault;
+		}), all.end());
+	} else {
+		for (const std::string& context : contexts) {
+			// (a server that does not answer is not asked again for every context)
+			if (FindClassifications(server, type, context.c_str(), &all) != B_OK)
+				break;
+		}
+	}
+
+	std::sort(all.begin(), all.end(), [](const AssociationChoice& a, const AssociationChoice& b) {
+		const int order = strcasecmp(a.name.c_str(), b.name.c_str());
+		return order != 0 ? order < 0 : strcasecmp(a.context.c_str(), b.context.c_str()) < 0;
+	});
+	for (const AssociationChoice& choice : all)
+		(choice.context == currentContext ? current : others)->push_back(choice);
+}
+
+}	// namespace
 
 
 /** the label of a target: a title can be a whole entry of a reference list, which would make the menu as wide as the screen */
@@ -399,41 +479,53 @@ status_t OpenRelationTargetsMenu::AddCompatibleRelationTargetItems(uint32* targe
 		senAddRelationMsg.what = sen::cmd::kRelationAdd;
 		targetMessenger = BMessenger(sen::kServerSignature);
 
-		// retrieve suitable classifications from SEN config
-		BMessage senFindClassMsg(sen::cmd::kClassificationFind);
-		senFindClassMsg.AddString(sen::key::kType, targetType);
+		// the classifications of the current context first, then those of all the others
+		std::vector<AssociationChoice> current, others;
+		CollectAssociationChoices(*fSenMessenger, targetType, &current, &others);
 
-		BMessage senFindClassReply;
-		result = fSenMessenger->SendMessage(&senFindClassMsg, &senFindClassReply, 5000000, 5000000);
+		// (the same name in two contexts: those of the others say which one they are)
+		std::map<std::string, int> uses;
+		for (const AssociationChoice& choice : current)
+			uses[choice.name]++;
+		for (const AssociationChoice& choice : others)
+			uses[choice.name]++;
 
-		if (result == B_OK) {
-			senFindClassReply.PrintToStream();
+		auto add = [&](BMenu* menu, const AssociationChoice& choice, bool nameContext) {
+			BMessage* itemMsg = new BMessage(senAddRelationMsg);
+			itemMsg->AddRef(sen::key::kSourceRef, &srcRef);
+			itemMsg->AddRef(sen::key::kTargetRef, &choice.ref);
+			itemMsg->AddString(sen::key::kRelationType, relationType);
+			itemMsg->AddString(sen::key::kTargetType, choice.type.c_str());
 
-			entry_ref classRef;
-			BString   classType;
+			BString label(choice.name.c_str());
+			if (nameContext)
+				label << " (" << choice.context.c_str() << ")";
 
-			// (CountNames() counts the names of the fields, not the entities: the refs are one field)
-			type_code refsType;
-			int32 classCount = 0;
-			senFindClassReply.GetInfo("refs", &refsType, &classCount);
-			PRINT(("got %d matching classification entities from SEN:\n", classCount));
-			for (int i = 0; i < classCount; i++) {
-				classType = senFindClassReply.GetString("types", i, "");
-				if (! classType.IsEmpty()) {
-					result = senFindClassReply.FindRef("refs", i, &classRef);
-					if (result == B_OK) {
-						PRINT(("adding ref %s @%d.\n", classRef.name, i));
-						matchingRefs.AddRef(classType.String(), &classRef);
-					} else {
-						PRINT(("  > error getting ref @%d: %s\n", i, strerror(result) ));
-					}
-				} else {
-					PRINT(("  > could not get type for entry @%d, skipping\n", i));
+			IconMenuItem* item = new IconMenuItem(label.String(), itemMsg, choice.type.c_str());
+			item->SetTarget(targetMessenger);
+			menu->AddItem(item);
+			(*targetCount)++;
+		};
+
+		// one of the two parts of the menu: what is over the limit is in a submenu "More..." at its end
+		auto addPart = [&](const std::vector<AssociationChoice>& part, bool others) {
+			BMenu* more = NULL;
+			for (size_t i = 0; i < part.size(); i++) {
+				if (i == kMaxAssociations) {
+					more = new BMenu("More" B_UTF8_ELLIPSIS);
+					more->SetFont(be_plain_font);
+					AddSeparatorItem();
+					AddItem(more);
 				}
+				add(more != NULL ? more : this, part[i],
+					others && targetType != sen::mime::kContext && uses[part[i].name] > 1);
 			}
-		} else {
-			PRINT(("failed to send find classification msg to SEN: %s\n", strerror(result)));
-		}
+		};
+
+		addPart(current, false);
+		if (!current.empty() && !others.empty())
+			AddSeparatorItem();
+		addPart(others, true);
 	} else {
 		// else, handle new relations from compatible templates
 		PRINT(("%s is a normal relation, collecting all compatible templates except for META entities for relation.\n",
@@ -473,8 +565,7 @@ status_t OpenRelationTargetsMenu::AddCompatibleRelationTargetItems(uint32* targe
 		}
 	}
 
-	// for meta relations, we only need to add the association relation and are done
-	// we got all matching meta entities for the given relation MIME type here, so just get the refs
+	// the templates of the types that the relation can end at (the targets of an association are added above)
 	entry_ref destRef;
 	int32	  refCount;
 	char*     targetType;
