@@ -7845,11 +7845,17 @@ BPoseView::MouseDown(BPoint where)
 
 		if ((mods & B_COMMAND_KEY) != 0 && buttons == B_PRIMARY_MOUSE_BUTTON && WasDoubleClick(clickedPose, where)
 			&& fLastClickButtons == B_PRIMARY_MOUSE_BUTTON) {
-			// the SEN key and a double click: the graph of the objects and relations of SEN, centred on the file (it is not opened)
+			// the SEN key and a double click: the graph of the objects and relations of SEN, centred on the file (it is not opened); on one of
+			// several selected files: the graph of what these are related to (the two clicks take the file out of the selection and back in)
 			fTrackRightMouseUp = false;
 			fTrackMouseUp = false;
 			BMessage graph(sen::cmd::kUiOpenGraph);
-			graph.AddRef("refs", clickedPose->TargetModel()->EntryRef());
+			PoseList* selection = SelectionList();
+			if (clickedPose->IsSelected() && selection->CountItems() > 1) {
+				for (int32 i = 0; i < selection->CountItems(); i++)
+					graph.AddRef("refs", selection->ItemAt(i)->TargetModel()->EntryRef());
+			} else
+				graph.AddRef("refs", clickedPose->TargetModel()->EntryRef());
 			BMessenger(sen::kServerSignature).SendMessage(&graph);
 		} else if (!extendSelection && WasDoubleClick(clickedPose, where)
 			&& buttons == B_PRIMARY_MOUSE_BUTTON && fLastClickButtons == B_PRIMARY_MOUSE_BUTTON
