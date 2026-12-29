@@ -1006,13 +1006,13 @@ BPoseView::AddSelectionToLibrary(const char* context)
 			text.SetToFormat(B_TRANSLATE("%d of %d added to %s."), (int)added, (int)total, folderPath.String());
 			if (already > 0) {
 				BString more;
-				more.SetToFormat(B_TRANSLATE(" %d were there already."), (int)already);
+				more.SetToFormat(B_TRANSLATE(" %d already in Library."), (int)already);
 				text << more;
 			}
 		} else if (already > 0 && failed == 0) {
-			text = already == 1 ? B_TRANSLATE("It is in that Library already.") : B_TRANSLATE("They are in that Library already.");
+			text = already == 1 ? B_TRANSLATE("This item is already in that Library.") : B_TRANSLATE("These items are already in that Library.");
 		} else {
-			text = B_TRANSLATE("The items could not be added.");
+			text = B_TRANSLATE("Couldn't add the items.");
 		}
 		notification.SetContent(text);
 		notification.Send();
@@ -1075,7 +1075,7 @@ BPoseView::MoveSelectionToContext(const char* context)
 			BNotification notification(B_ERROR_NOTIFICATION);
 			notification.SetGroup("Akita");
 			notification.SetTitle(B_TRANSLATE("Move to context"));
-			notification.SetContent(B_TRANSLATE("That context is not there any more."));
+			notification.SetContent(B_TRANSLATE("That context no longer exists."));
 			notification.Send();
 			return;
 		}
@@ -1171,18 +1171,18 @@ BPoseView::MoveSelectionToContext(const char* context)
 			text.SetToFormat(B_TRANSLATE("%d of %d moved to %s."), (int)moved, (int)total, contextName.String());
 			if (already > 0) {
 				BString more;
-				more.SetToFormat(B_TRANSLATE(" %d were there already."), (int)already);
+				more.SetToFormat(B_TRANSLATE(" %d already in Library."), (int)already);
 				text << more;
 			}
 			if (failed > 0) {
 				BString more;
-				more.SetToFormat(B_TRANSLATE(" %d could not be moved."), (int)failed);
+				more.SetToFormat(B_TRANSLATE(" %d couldn't be moved."), (int)failed);
 				text << more;
 			}
 		} else if (already > 0 && failed == 0) {
-			text = already == 1 ? B_TRANSLATE("It is in that context already.") : B_TRANSLATE("They are in that context already.");
+			text = already == 1 ? B_TRANSLATE("This item is already in that context.") : B_TRANSLATE("These items are already in that context.");
 		} else {
-			text = B_TRANSLATE("The items could not be moved.");
+			text = B_TRANSLATE("Couldn't move the items.");
 		}
 		notification.SetContent(text);
 		notification.Send();
@@ -1210,7 +1210,7 @@ BPoseView::MaterialiseItemsInto(const std::vector<entry_ref>& items, const entry
 		notification.SetGroup("Akita");
 		notification.SetTitle(B_TRANSLATE("Add to Library"));
 		BString text;
-		text.SetToFormat(B_TRANSLATE("%d of %d could not be added."), (int)(items.size() - made), (int)items.size());
+		text.SetToFormat(B_TRANSLATE("%d of %d couldn't be added."), (int)(items.size() - made), (int)items.size());
 		notification.SetContent(text);
 		notification.Send();
 	}).detach();
@@ -1353,7 +1353,7 @@ BPoseView::HandleRelationDrop(const BMessage* dragMessage, BPose* targetPose, BP
 			reply.MakeEmpty();
 	}
 	if (!server.IsValid()) {
-		BAlert* alert = new BAlert("", B_TRANSLATE("The SEN server is not running, files cannot be related."),
+		BAlert* alert = new BAlert("", B_TRANSLATE("The SEN server isn't running, so files can't be related right now."),
 			B_TRANSLATE("OK"), NULL, NULL, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
 		alert->SetFlags(alert->Flags() | B_CLOSE_ON_ESCAPE);
 		alert->Go();
@@ -1413,7 +1413,7 @@ BPoseView::HandleRelationDrop(const BMessage* dragMessage, BPose* targetPose, BP
 		delete folder;
 	}
 	if (menu.CountItems() == 0) {
-		BMenuItem* none = new BMenuItem(B_TRANSLATE("No relation fits these files"), NULL);
+		BMenuItem* none = new BMenuItem(B_TRANSLATE("No matching relation for these files"), NULL);
 		none->SetEnabled(false);
 		menu.AddItem(none);
 	}
@@ -1461,7 +1461,7 @@ BPoseView::HandleRelationDrop(const BMessage* dragMessage, BPose* targetPose, BP
 	}
 
 	if (failed > 0) {
-		BString text(B_TRANSLATE("%count% of the relations could not be created."));
+		BString text(B_TRANSLATE("%count% of the relations couldn't be created."));
 		BString count;
 		count << failed;
 		text.ReplaceFirst("%count%", count);

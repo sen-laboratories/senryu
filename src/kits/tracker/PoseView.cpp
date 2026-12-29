@@ -1221,7 +1221,7 @@ BPoseView::OpenRepeatPicker()
 	labels.doesNotRepeat = B_TRANSLATE("Doesn't repeat");
 	labels.ok = B_TRANSLATE("OK");
 	labels.cancel = B_TRANSLATE("Cancel");
-	labels.more = B_TRANSLATE("This repeat says more than can be set here; OK replaces it.");
+	labels.more = B_TRANSLATE("This recurrence uses options that can't be edited here. Clicking OK will replace it.");
 	new ::sen::RepeatPickerWindow(where, ref, BMessenger(this), NULL, labels);
 }
 

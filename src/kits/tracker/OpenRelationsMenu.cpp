@@ -228,7 +228,7 @@ OpenRelationsMenu::DoneBuildingItemList()
 	}
 
 	if (relationCount == 0) {
-		BMenuItem* item = new BMenuItem("no relations found.", 0);
+		BMenuItem* item = new BMenuItem("No relations found", 0);
 		item->SetEnabled(false);
 		AddItem(item);
 	} else {

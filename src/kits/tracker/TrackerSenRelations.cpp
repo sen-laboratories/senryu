@@ -1609,12 +1609,12 @@ TrackerSenRelations::IsProtectedFolder(const BEntry& entry, BString* reason)
 	defaultContext.Append(sen::config::kContextDefault);
 	if (strcmp(path.Path(), defaultContext.Path()) == 0) {
 		if (reason != NULL)
-			reason->SetTo("The Default context cannot be deleted, renamed or moved: it stands for every file.");
+			reason->SetTo("The Default context can't be deleted, renamed, or moved — it represents all files.");
 		return true;
 	}
 	if (strcmp(path.Path(), contexts.Path()) == 0) {
 		if (reason != NULL)
-			reason->SetTo("This folder holds the contexts, among them the Default context, which cannot be deleted. Delete a context itself, not this folder.");
+			reason->SetTo("This folder holds your contexts, including the Default context, which can't be deleted. Delete an individual context instead.");
 		return true;
 	}
 	return false;
@@ -1687,15 +1687,15 @@ TrackerSenRelations::ConfirmDeletion(const BObjectList<entry_ref, true>& refs, s
 	BString message;
 	if (referenced.empty()) {
 		if (related.size() == 1)
-			message << "This file still has relations.\n\nIf you delete it, the relations are removed, too. Do you want to delete it?";
+			message << "This file still has relations.\n\nDeleting it will also remove those relations. Delete it anyway?";
 		else
-			message << "These files still have relations.\n\nIf you delete them, the relations are removed, too. Do you want to delete them?";
+			message << "These files still have relations.\n\nDeleting them will also remove those relations. Delete them anyway?";
 	} else {
 		// what is said once for everything that is deleted: the relations, and the files that refer to a meta entity
 		bool several = (related.size() + referenced.size()) > 1;
 		if (!related.empty()) {
-			message << (related.size() == 1 ? "This file still has relations. If you delete it, the relations are removed, too." :
-				"These files still have relations. If you delete them, the relations are removed, too.");
+			message << (related.size() == 1 ? "This file still has relations. Deleting it will also remove them." :
+				"These files still have relations. Deleting them will also remove them.");
 			message << "\n\n";
 		}
 		if (referenced.size() == 1) {
@@ -1710,7 +1710,7 @@ TrackerSenRelations::ConfirmDeletion(const BObjectList<entry_ref, true>& refs, s
 		} else {
 			message << "These " << (int32)referenced.size() << " items are referenced by " << referencingFiles << " files in total.";
 		}
-		message << " Do you really want to delete " << (several ? "them?" : "it?");
+		message << " Are you sure you want to delete " << (several ? "them?" : "it?");
 	}
 
 	const bool offerShow = showRelations && !related.empty();
@@ -2514,7 +2514,7 @@ AskServerForType(const entry_ref& sourceRef, const char* relationType, bool conf
 }
 
 /** the name of the file that says that they could not be fetched starts with this */
-const char* const kFailedPrefix = "The relations could not be fetched";
+const char* const kFailedPrefix = "Couldn't load relations";
 
 }	// namespace
 

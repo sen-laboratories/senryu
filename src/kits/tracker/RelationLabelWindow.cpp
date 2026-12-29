@@ -113,7 +113,7 @@ private:
 bool
 PromptForRelationLabel(const char* relationName, BString* label)
 {
-	BString title(B_TRANSLATE("Label of the relation"));
+	BString title(B_TRANSLATE("Relation label"));
 	if (relationName != NULL && relationName[0] != '\0')
 		title << ": " << relationName;
 

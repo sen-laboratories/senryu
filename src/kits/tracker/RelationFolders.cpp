@@ -776,7 +776,7 @@ RelationFolders::HandleDrop(const BMessage& drop, const node_ref& folderNode)
 
 	// the common view of several files is a filter, it belongs to none of them: nothing is related by a drop into it
 	if (folder.common) {
-		BAlert* alert = new BAlert("", "You cannot add a relation to this folder, it only contains relations common to their sources.", "OK",
+		BAlert* alert = new BAlert("", "You can't add a relation to this folder — it only shows relations shared by the selected files.", "OK",
 			NULL, NULL, B_WIDTH_AS_USUAL, B_INFO_ALERT);
 		alert->SetFlags(alert->Flags() | B_CLOSE_ON_ESCAPE);
 		alert->Go(NULL);
@@ -871,12 +871,12 @@ RelationFolders::HandleDrop(const BMessage& drop, const node_ref& folderNode)
 
 	if (!refused.empty()) {
 		BString text("The relation \"");
-		text << relationName << "\" does not fit ";
+		text << relationName << "\" isn't compatible with ";
 		for (size_t index = 0; index < refused.size() && index < 5; index++)
 			text << (index > 0 ? ", " : "") << refused[index];
 		if (refused.size() > 5)
 			text << " and " << (int) (refused.size() - 5) << " more";
-		text << ", by the types of the files that it is for.";
+		text << " based on their file types.";
 		BAlert* alert = new BAlert("", text.String(), "OK", NULL, NULL, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
 		alert->SetFlags(alert->Flags() | B_CLOSE_ON_ESCAPE);
 		alert->Go(NULL);	// (not waited for: the drop is done)

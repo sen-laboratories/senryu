@@ -320,7 +320,7 @@ OpenRelationTargetsMenu::PopulateAfterFetch()
 	FinishFetch();
 	fFetch.reset();
 	if (fFetchFailed) {
-		BMenuItem* item = new BMenuItem("The relations could not be fetched.", NULL);
+		BMenuItem* item = new BMenuItem("Couldn't load relations.", NULL);
 		item->SetEnabled(false);
 		AddItem(item);
 	} else {
@@ -403,7 +403,7 @@ OpenRelationTargetsMenu::DoneBuildingItemList()
 
 	if (targets == 0) {
 		PRINT(("no relation targets added.\n"));
-		BMenuItem* item = new BMenuItem("no targets found.", 0);
+		BMenuItem* item = new BMenuItem("No targets found", 0);
 		item->SetEnabled(false);
 		AddItem(item);
 	} else {

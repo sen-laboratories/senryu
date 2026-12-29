@@ -865,7 +865,7 @@ status_t TTracker::CreateNewAssociationEntity(const char* associationEntityType,
 		newClass << label;
 	} else {
 		PRINT(("could not get MIME type for target type %s: %s\n", associationEntityType, strerror(result) ));
-		newClass << "(Unknown Classification Type)";
+		newClass << "(Unknown classification type)";
 	}
 	msgGetClassEntity.AddString(sen::key::kName, newClass);
 

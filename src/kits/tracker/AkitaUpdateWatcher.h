@@ -167,7 +167,7 @@ private:
 	void _Ask()
 	{
 		BAlert* alert = new BAlert(B_TRANSLATE("Akita updated"),
-			B_TRANSLATE("Akita has been updated. Restart it now to use the new version? Your windows are opened again."),
+			B_TRANSLATE("Akita has been updated. Restart now to use the new version? Your open windows will be restored."),
 			B_TRANSLATE("Later"), B_TRANSLATE("Restart"), NULL, B_WIDTH_AS_USUAL, B_INFO_ALERT);
 		alert->SetShortcut(0, B_ESCAPE);
 		alert->Go(new BInvoker(new BMessage(kRestartAnswer), this));

@@ -18,13 +18,13 @@ OpenRelationsRequest::Parse(const BMessage& message, OpenRelationsRequest* reque
 	};
 
 	if (message.FindRef(sen::key::kSourceRef, &request->sourceRef) != B_OK)
-		return fail("no file to show the relations of");
+		return fail("No file specified to show relations for");
 	request->sources.clear();
 	entry_ref each;
 	for (int32 index = 0; message.FindRef(sen::key::kSourceRef, index, &each) == B_OK; index++)
 		request->sources.push_back(each);
 	if (message.FindInt64(sen::key::kRelationContext, &request->contextId) != B_OK || request->contextId <= 0)
-		return fail("the menu did not say which relations it showed");
+		return fail("The menu didn't specify which relations to show");
 
 	// (optional: a file may not have an ID yet)
 	request->sourceId.SetTo(message.GetString(sen::key::kSourceId, ""));

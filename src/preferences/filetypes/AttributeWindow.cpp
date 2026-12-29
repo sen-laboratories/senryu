@@ -248,7 +248,7 @@ AttributeWindow::AttributeWindow(FileTypesWindow* target, BMimeType& mimeType,
 		"What the attribute is, in a sentence: shown as the help of its field."), fAttribute.Description(), NULL);
 	fDescriptionControl->SetModificationMessage(new BMessage(kMsgAttributeUpdated));
 	fDescriptionControl->SetAlignment(B_ALIGN_RIGHT, B_ALIGN_LEFT);
-	fDescriptionControl->SetToolTip(B_TRANSLATE("What the attribute is, in a sentence for the user. Programs show it as the help of the field."));
+	fDescriptionControl->SetToolTip(B_TRANSLATE("A short sentence describing this attribute. Apps show it as field help."));
 
 	fSpecialControl = new BTextControl(B_TRANSLATE("Special:"),
 		display_as_parameter(fAttribute.DisplayAs()), NULL);
@@ -510,8 +510,8 @@ AttributeWindow::_CheckSearchable()
 
 	// say why it is not available
 	fSearchableCheckBox->SetToolTip(indexable ? NULL
-		: B_TRANSLATE("Only numbers, times and strings can be indexed, so only these can be searchable. "
-			"A boolean, a 16 bit number or a message cannot."));
+		: B_TRANSLATE("Only numbers, times, and strings can be indexed and made searchable. Booleans, 16-bit numbers, "
+			"and messages can't be indexed."));
 }
 
 
@@ -527,7 +527,7 @@ AttributeWindow::_CheckList()
 		fListCheckBox->SetValue(B_CONTROL_OFF);
 	fListCheckBox->SetEnabled(isString);
 	fListCheckBox->SetToolTip(isString ? NULL
-		: B_TRANSLATE("Only a string can hold a list of values in one text. Choose the type String."));
+		: B_TRANSLATE("Only a string attribute can store a list of values. Choose the String type instead."));
 
 	bool isList = fListCheckBox->Value() == B_CONTROL_ON;
 	fSeparatorControl->SetEnabled(isList);
@@ -584,9 +584,9 @@ AttributeWindow::MessageReceived(BMessage* message)
 				indexChange = -1;
 
 			if (indexChange == 1 && index_type_for(newType) == 0) {
-				BAlert* alert = new BAlert(B_TRANSLATE("No index possible"),
-					B_TRANSLATE("The type of this attribute cannot be indexed, so it cannot be searchable. "
-						"Choose a number, a string or a time."), B_TRANSLATE("OK"), NULL, NULL,
+				BAlert* alert = new BAlert(B_TRANSLATE("Cannot index attribute"),
+					B_TRANSLATE("This attribute type can't be indexed, so it can't be made searchable. Choose a number, string, "
+						"or time type instead."), B_TRANSLATE("OK"), NULL, NULL,
 					B_WIDTH_AS_USUAL, B_WARNING_ALERT);
 				alert->SetFlags(alert->Flags() | B_CLOSE_ON_ESCAPE);
 				alert->Go();
@@ -595,12 +595,12 @@ AttributeWindow::MessageReceived(BMessage* message)
 
 			if (indexChange != 0) {
 				BString text(indexChange > 0
-					? B_TRANSLATE("The attribute is searchable now. Create its index on all volumes? Queries for an "
-						"attribute without an index find nothing.")
-					: B_TRANSLATE("The attribute is not searchable any more. Remove its index from all volumes? "
-						"Queries for it will find nothing then."));
+					? B_TRANSLATE("This attribute is now searchable. Create its index on all volumes? Without an index, queries "
+						"for it won't return results.")
+					: B_TRANSLATE("This attribute is no longer searchable. Remove its index from all volumes? Queries for it will "
+						"stop returning results."));
 				BAlert* alert = new BAlert(B_TRANSLATE("Index"), text.String(), B_TRANSLATE("Cancel"),
-					B_TRANSLATE("Leave the index"),
+					B_TRANSLATE("Keep index"),
 					indexChange > 0 ? B_TRANSLATE("Create index") : B_TRANSLATE("Remove index"),
 					B_WIDTH_AS_USUAL, B_WARNING_ALERT);
 				alert->SetShortcut(0, B_ESCAPE);
@@ -671,7 +671,7 @@ AttributeWindow::MessageReceived(BMessage* message)
 					? change_index_on_all_volumes(newName.String(), newType, true)
 					: change_index_on_all_volumes(oldName.String(), newType, false);
 				if (status != B_OK)
-					error_alert(B_TRANSLATE("Could not change the index"), status);
+					error_alert(B_TRANSLATE("Couldn't update the index"), status);
 			}
 
 			PostMessage(B_QUIT_REQUESTED);

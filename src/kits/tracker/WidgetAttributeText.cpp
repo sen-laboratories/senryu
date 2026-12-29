@@ -1945,10 +1945,10 @@ GenericAttributeText::CommitEditedTime(BTextView* textView)
 	BAlert* alert = new BAlert("",
 		status == B_BAD_VALUE
 			? (senTime
-				? B_TRANSLATE("Sorry, that is not a time. Type a day and time such as 2026-11-12 09:30, "
-					"or a time that is not exact such as 1994-05~.")
-				: B_TRANSLATE("Sorry, that is not a time. Type a day and time such as 2026-11-12 09:30."))
-			: B_TRANSLATE("There was an error writing the attribute."),
+				? B_TRANSLATE("That doesn't look like a valid date or time. Try a format like 2026-11-12 09:30, or an "
+					"approximate date like 1994-05~.")
+				: B_TRANSLATE("That doesn't look like a valid date or time. Try a format like 2026-11-12 09:30."))
+			: B_TRANSLATE("Couldn't save the attribute."),
 		B_TRANSLATE("Cancel"), 0, 0, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
 	alert->SetFlags(alert->Flags() | B_CLOSE_ON_ESCAPE);
 	alert->Go();
