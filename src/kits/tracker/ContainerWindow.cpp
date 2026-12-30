@@ -2212,7 +2212,9 @@ BContainerWindow::SetupOpenWithMenu(BMenu* parent, const entry_ref* ref)
 	int32 selectCount = PoseView()->CountSelected();
 	for (int32 index = 0; index < selectCount; index++) {
 		pose = PoseView()->SelectionList()->ItemAt(index);
-		message.AddRef("refs", pose->TargetModel()->EntryRef());
+		// SEN: a file in a view of relations stands for its relation: another application gets the target (a PDF reader gets the PDF)
+		const entry_ref ref = TrackerSenRelations::OpenWithRef(*pose->TargetModel()->EntryRef());
+		message.AddRef("refs", &ref);
 	}
 
 	// add Tracker token so that refs received recipients can script us

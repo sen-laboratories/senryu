@@ -1143,6 +1143,17 @@ ReadRefAttribute(BNode& node, const char* attribute, entry_ref* target)
 
 
 entry_ref
+TrackerSenRelations::OpenWithRef(const entry_ref& file)
+{
+	// (an item that stands for an entity is left as it is: opening it makes the entity; a target that is gone leaves the file of the relation)
+	if (IsMaterialisableItem(file))
+		return file;
+	const entry_ref target = RelationTargetOrSelf(&file);
+	return BEntry(&target).Exists() ? target : file;
+}
+
+
+entry_ref
 TrackerSenRelations::RelationTargetOrSelf(const entry_ref* ref)
 {
 	// a folder is a nested (n-ary) relation: what is done with it is done with that relation

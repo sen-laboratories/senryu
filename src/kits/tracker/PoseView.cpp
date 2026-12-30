@@ -8788,6 +8788,9 @@ BPoseView::OpenSelectionCommon(BPose* clickedPose, int32* poseIndex, bool openWi
 	}
 
 	for (int32 index = 0; index < selectCount; index++) {
+		// (SEN: what "Open with..." hands to the application that is chosen is the target, not the file of the relation)
+		if (openWith)
+			refs[index] = TrackerSenRelations::OpenWithRef(refs[index]);
 		message.AddRef("refs", &refs[index]);
 
 		// close parent window if option down and we're not the desktop

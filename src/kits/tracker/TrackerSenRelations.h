@@ -30,6 +30,8 @@ public:
 	 * with one (the attribute SEN:REL:TRG), else the file itself. A folder (a nested relation) is the relation itself.
 	 */
 	static entry_ref	RelationTargetOrSelf(const entry_ref* ref);
+	/** what "Open with..." hands to the application that is chosen: the target of the file of a relation, else the file */
+	static entry_ref	OpenWithRef(const entry_ref& file);
 	/** Whether the file is an entry of a relation that says which file it comes from (SEN:REL:SRC). Cheap, so that a menu can ask it. */
 	static bool			HasRelationSource(const entry_ref& entry);
 	/**
