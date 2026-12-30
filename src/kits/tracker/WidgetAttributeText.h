@@ -251,6 +251,9 @@ protected:
 	virtual void FitValue(BString* result, const BPoseView* view);
 	virtual void ReadValue(BString* result);
 
+	//! SEN: the column of the access rights: a level for every file, one of a list
+	bool IsAccessColumn() const;
+
 protected:
 	// TODO: split this up into a scalar flavor and string flavor
 	// to save memory

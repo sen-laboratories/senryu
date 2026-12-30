@@ -62,6 +62,7 @@ All rights reserved.
 
 #include "IconMenuItem.h"
 #include "OpenRelationsRequest.h"
+#include "CountView.h"
 #include "PoseView.h"
 #include "RelationContext.h"
 #include "RelationFolders.h"
@@ -75,6 +76,7 @@ All rights reserved.
 #include <tuple>
 #include <vector>
 
+#include <sen/SenAccess.h>
 #include <sen/SenContexts.h>
 #include <sen/Sen.h>
 #include <sen/SenLibrary.h>
@@ -1472,4 +1474,127 @@ BPoseView::HandleRelationDrop(const BMessage* dragMessage, BPose* targetPose, BP
 		alert->Go();
 	}
 	return true;
+}
+
+
+// #pragma mark - private files
+
+
+bool
+BPoseView::HidesPrivate(const Model* model) const
+{
+	// (the panels that other windows open a file with show all)
+	if (fShowPrivate || model == NULL || model->EntryRef() == NULL || IsFilePanel())
+		return false;
+	entry_ref ref(*model->EntryRef());
+	if (model->IsSymLink()) {
+		// (a link to a private file says what the file is)
+		BEntry entry(&ref, true);
+		if (entry.InitCheck() != B_OK || entry.GetRef(&ref) != B_OK)
+			return false;
+	}
+	return ::sen::contexts::LevelOf(ref) == ::sen::access::kPrivate;
+}
+
+
+void
+BPoseView::NoteHidden(const node_ref& node, const entry_ref& ref)
+{
+	for (HiddenFile& file : fHiddenFiles) {
+		if (file.node == node) {
+			file.ref = ref;
+			return;
+		}
+	}
+	fHiddenFiles.push_back({node, ref});
+}
+
+
+bool
+BPoseView::ForgetHidden(const node_ref& node)
+{
+	for (auto file = fHiddenFiles.begin(); file != fHiddenFiles.end(); ++file) {
+		if (file->node == node) {
+			fHiddenFiles.erase(file);
+			return true;
+		}
+	}
+	return false;
+}
+
+
+bool
+BPoseView::HiddenMoved(const node_ref& node, const node_ref& folder, const char* name)
+{
+	for (HiddenFile& file : fHiddenFiles) {
+		if (!(file.node == node))
+			continue;
+		// (it moved within what is shown here, or away)
+		const Model* target = TargetModel();
+		if (target != NULL && !target->IsQuery() && !target->IsVirtualDirectory() && *target->NodeRef() != folder) {
+			ForgetHidden(node);
+		} else {
+			file.ref.device = folder.device;
+			file.ref.directory = folder.node;
+			file.ref.set_name(name);
+		}
+		return true;
+	}
+	return false;
+}
+
+
+bool
+BPoseView::ApplyPrivacy(const node_ref& node)
+{
+	for (const HiddenFile& file : fHiddenFiles) {
+		if (!(file.node == node))
+			continue;
+		if (::sen::contexts::LevelOf(file.ref) != ::sen::access::kPrivate) {
+			const HiddenFile shown = file;
+			ForgetHidden(node);
+			const node_ref folder(shown.ref.device, shown.ref.directory);
+			EntryCreated(&folder, &shown.node, shown.ref.name);
+		}
+		return true;
+	}
+
+	BPose* pose = fPoseList->FindPose(&node);
+	if (pose == NULL || !HidesPrivate(pose->TargetModel()))
+		return false;
+	const node_ref hidden(node);
+	const entry_ref ref(*pose->TargetModel()->EntryRef());
+	DeletePose(&hidden);
+	NoteHidden(hidden, ref);
+	WatchNewNode(&hidden);
+	return true;
+}
+
+
+void
+BPoseView::SetShowPrivate(bool show)
+{
+	if (show == fShowPrivate)
+		return;
+	CommitActivePose();
+	fShowPrivate = show;
+	if (show) {
+		std::vector<HiddenFile> hidden;
+		hidden.swap(fHiddenFiles);
+		for (const HiddenFile& file : hidden) {
+			const node_ref folder(file.ref.device, file.ref.directory);
+			EntryCreated(&folder, &file.node, file.ref.name);
+		}
+	} else {
+		std::vector<node_ref> nodes;
+		for (int32 index = 0; index < fPoseList->CountItems(); index++) {
+			Model* model = fPoseList->ItemAt(index)->TargetModel();
+			if (HidesPrivate(model))
+				nodes.push_back(*model->NodeRef());
+		}
+		for (const node_ref& node : nodes)
+			ApplyPrivacy(node);
+	}
+	if (CountView() != NULL)
+		CountView()->CheckCount();
 }

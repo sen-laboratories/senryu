@@ -733,6 +733,7 @@ HasRelationsOfType(const entry_ref& source, const char* relationType)
 	BMessage ask(sen::cmd::kRelationsGet), reply;
 	ask.AddRef(sen::key::kSourceRef, &source);
 	ask.AddString(sen::key::kRelationType, relationType);
+	ask.AddBool(sen::key::kNoQuestion, true);
 	return server.IsValid() && server.SendMessage(&ask, &reply, 5000000, 5000000) == B_OK && reply.GetInt32("count", 0) > 0;
 }
 
@@ -1337,6 +1338,17 @@ TTracker::PrepareRelationTargetFolder(BMessage *message, entry_ref* relationDirR
 
 
 #include "AkitaUpdateWatcher.h"
+#include "SenPrivacyWatcher.h"
+
+void
+StartWatchingForPrivacy()
+{
+	static SenPrivacyWatcher* watcher = NULL;
+	if (watcher != NULL)
+		return;
+	watcher = new SenPrivacyWatcher();
+	watcher->Start();
+}
 
 void
 StartWatchingForAkitaUpdate()

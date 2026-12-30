@@ -98,6 +98,7 @@ All rights reserved.
 #define B_TRANSLATION_CONTEXT "Tracker"
 
 void StartWatchingForAkitaUpdate();
+void StartWatchingForPrivacy();
 
 
 // prototypes for some private kernel calls that will some day be public
@@ -641,6 +642,18 @@ TTracker::MessageReceived(BMessage* message)
 						break; // updated pose icon, exit loop
 					}
 				}
+			}
+			break;
+		}
+
+		case kPrivateViewChanged:
+		{
+			// SEN: every view shows or hides its private files
+			AutoLock<WindowList> lock(&fWindowList);
+			for (int32 index = 0; index < fWindowList.CountItems(); index++) {
+				BContainerWindow* window = dynamic_cast<BContainerWindow*>(fWindowList.ItemAt(index));
+				if (window != NULL && window->PoseView() != NULL)
+					window->PostMessage(message, window->PoseView());
 			}
 			break;
 		}
@@ -1652,6 +1665,7 @@ TTracker::ReadyToRun()
 
 	// SEN: a new package of Akita while this one runs: offer a restart (TrackerSen.cpp)
 	StartWatchingForAkitaUpdate();
+	StartWatchingForPrivacy();
 }
 
 

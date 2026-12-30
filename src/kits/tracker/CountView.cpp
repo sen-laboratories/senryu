@@ -77,7 +77,7 @@ static const float kMinFontSize = 8.0f;
 
 BCountView::BCountView(BPoseView* view)
 	:
-	BView("CountVw", B_PULSE_NEEDED | B_WILL_DRAW),
+	BView("CountVw", B_PULSE_NEEDED | B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE),
 	fLastCount(-1),
 	fLastCountSelected(-1),
 	fPoseView(view),
@@ -88,6 +88,7 @@ BCountView::BCountView(BPoseView* view)
 	fTypeAheadString(""),
 	fFilterString(""),
 	fResolving(false),
+	fLastHidden(0),
 	fResolvePole(NULL),
 	fWatchingFetches(false)
 {
@@ -211,6 +212,13 @@ BCountView::CheckCount()
 		invalidate = true;
 	}
 
+	if (fLastHidden != fPoseView->CountHiddenPrivate()) {
+		fLastHidden = fPoseView->CountHiddenPrivate();
+		invalidate = true;
+		// (the status bar is as wide as the text needs, see MinSize)
+		InvalidateLayout();
+	}
+
 	if (invalidate)
 		Invalidate();
 }
@@ -270,6 +278,9 @@ BCountView::Draw(BRect updateRect)
 			itemString.ReplaceFirst("%total", lastCountStr);
 		}
 	}
+
+	if (!IsTypingAhead() && !fResolving && fLastHidden > 0)
+		itemString << _HiddenText();
 
 	BRect textRect(TextRect());
 
@@ -405,10 +416,32 @@ BCountView::MessageReceived(BMessage* message)
 }
 
 
+BString
+BCountView::_HiddenText() const
+{
+	BString text;
+	if (fLastHidden > 0) {
+		text << ", ";
+		BString count;
+		count << fLastHidden;
+		BString hidden(B_TRANSLATE_COMMENT("%count private hidden", "after the number of items: \"3 items, 2 private hidden\""));
+		hidden.ReplaceFirst("%count", count);
+		text << hidden;
+	}
+	return text;
+}
+
+
 BSize
 BCountView::MinSize()
 {
 	BSize size = BView::MinSize();
+	if (fLastHidden > 0) {
+		const float gap = be_control_look->ComposeSpacing(B_USE_SMALL_SPACING);
+		BString widest;
+		widest << "000 items" << _HiddenText();
+		size.width = std::max(size.width, gap * 3 + StringWidth(widest.String()) + be_control_look->DefaultItemSpacing());
+	}
 	if (fResolving) {
 		// (it is not set as the explicit size: the window sets that when it is laid out, also after the folder began to be fetched)
 		const float gap = be_control_look->ComposeSpacing(B_USE_SMALL_SPACING);

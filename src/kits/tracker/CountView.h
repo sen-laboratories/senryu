@@ -101,6 +101,8 @@ private:
 	BNumberFormat fNumberFormat;
 
 	bool fResolving;
+	int32 fLastHidden;	///< SEN: the private files that are not shown
+	BString _HiddenText() const;
 	BarberPole* fResolvePole;
 	bool fWatchingFetches;
 	node_ref fWatchedFolder;

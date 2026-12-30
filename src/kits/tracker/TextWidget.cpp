@@ -51,6 +51,7 @@ All rights reserved.
 #include <Volume.h>
 #include <Window.h>
 
+#include <sen/SenAccess.h>
 #include <sen/SenAttrValues.h>
 #include <sen/SenAttributes.h>
 #include <sen/SenFilterMenu.h>
@@ -494,8 +495,10 @@ ValuesFor(BPose* pose, BColumn* column, ::sen::attrvalues::Values* values)
 		model->CloseNode();
 	}
 
+	// (every file can have an access level, whatever its type: the list of the entities)
 	return (!semanticType.IsEmpty() && ::sen::attrvalues::Load(semanticType.String(), column->AttrName(), values))
-		|| ::sen::attrvalues::Load(model->MimeType(), column->AttrName(), values);
+		|| ::sen::attrvalues::Load(model->MimeType(), column->AttrName(), values)
+		|| (strcmp(column->AttrName(), ::sen::access::kAttribute) == 0 && ::sen::attrvalues::Load("entity", column->AttrName(), values));
 }
 
 

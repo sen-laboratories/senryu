@@ -239,6 +239,8 @@ OpenRelationTargetsMenu::StartBuildingItemList()
 	// (the menu lists the pending items of a lazy relation, too: the works that a paper cites that are no entities yet)
 	if (request.what == sen::cmd::kRelationsGet)
 		request.AddBool(sen::key::kResolvePending, true);
+	// (a menu that is only looked at asks nothing: what is restricted or private is looked up when the relation is opened)
+	request.AddBool(sen::key::kNoQuestion, true);
 	RelationContextRef context = RelationContexts::Find(&fEntriesToOpen);
 	if (context != NULL && fEntriesToOpen.what == sen::cmd::kRelationsGetSelf && !context->pluginConfig.IsEmpty()) {
 		// the server need not look for the plugins again
@@ -396,14 +398,22 @@ OpenRelationTargetsMenu::DoneBuildingItemList()
 			break;
 		}
 	}
-	if (result != B_OK && result != B_NAME_NOT_FOUND) {	// ignore empty replies / missing relation items
+	// (something was not looked up, as the file is restricted or private: the menu does not ask; opening the relation does)
+	const bool heldBack = fRelationTargetsReply->GetBool(sen::key::kHeldBack, false);
+	if (result != B_OK && result != B_NAME_NOT_FOUND && !heldBack) {	// ignore empty replies / missing relation items
 		PRINT(("error buiding relations menu: %s\n", strerror(result) ));
 		return;
 	}
 
+	if (heldBack && targets > 0) {
+		AddSeparatorItem();
+		BMenuItem* item = new BMenuItem("Not looked up: restricted or private", 0);
+		item->SetEnabled(false);
+		AddItem(item);
+	}
 	if (targets == 0) {
 		PRINT(("no relation targets added.\n"));
-		BMenuItem* item = new BMenuItem("No targets found", 0);
+		BMenuItem* item = new BMenuItem(heldBack ? "Not looked up: restricted or private" : "No targets found", 0);
 		item->SetEnabled(false);
 		AddItem(item);
 	} else {

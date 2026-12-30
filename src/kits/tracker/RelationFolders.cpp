@@ -804,6 +804,7 @@ RelationFolders::HandleDrop(const BMessage& drop, const node_ref& folderNode)
 			BMessage ask(sen::cmd::kRelationsGet);
 			ask.AddRef(sen::key::kSourceRef, &target.sourceRef);
 			ask.AddString(sen::key::kRelationType, target.relationType);
+			ask.AddBool(sen::key::kNoQuestion, true);
 			BMessage answer, configs;
 			if (Send(&ask, &answer) != B_OK || answer.FindMessage(sen::key::kRelationConfigMap, &configs) != B_OK
 					|| configs.FindMessage(target.relationType, &target.relationConfig) != B_OK) {

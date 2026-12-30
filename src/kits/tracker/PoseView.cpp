@@ -38,6 +38,8 @@ All rights reserved.
 
 #include <Roster.h>
 
+#include <sen/SenAccess.h>
+#include <sen/SenContexts.h>
 #include <sen/Sen.h>
 #include <sen/SenRepeatPicker.h>
 #include "RelationFolders.h"
@@ -276,6 +278,7 @@ BPoseView::BPoseView(Model* model, uint32 viewMode)
 	fMultipleSelection(true),
 	fDragEnabled(true),
 	fDropEnabled(true),
+	fShowPrivate(::sen::contexts::ShowsPrivate()),
 	fMimeTypeListIsDirty(false),
 	fMimeTypeMenuUpdatePending(false),
 	fWidgetTextOutline(false),
@@ -1590,6 +1593,15 @@ BPoseView::AddPosesTask(void* castToParams)
 
 				if (!PoseVisible(model,
 					&posesResult->fPoseInfos[modelChunkIndex])) {
+					modelChunkIndex--;
+					continue;
+				}
+
+				// SEN: a private file is kept out of the view; its changes are still seen
+				if (view->HidesPrivate(model)) {
+					view->NoteHidden(*model->NodeRef(), *model->EntryRef());
+					delete model;
+					posesResult->fModels[modelChunkIndex] = NULL;
 					modelChunkIndex--;
 					continue;
 				}
@@ -2925,6 +2937,14 @@ BPoseView::MessageReceived(BMessage* message)
 			}
 			break;
 		}
+
+		case kShowPrivateFiles:
+			SetShowPrivate(!fShowPrivate);
+			break;
+
+		case kPrivateViewChanged:
+			SetShowPrivate(message->GetBool("shows", false));
+			break;
 
 		default:
 			_inherited::MessageReceived(message);
@@ -5861,6 +5881,9 @@ BPoseView::FSNotification(const BMessage* message)
 					Window()->Close();
 				}
 			} else {
+				if (ForgetHidden(itemNode))
+					break;
+
 				int32 index;
 				BPose* pose = fPoseList->FindPose(&itemNode, &index);
 				if (pose == NULL) {
@@ -6012,6 +6035,12 @@ BPoseView::EntryCreated(const node_ref* dirNode, const node_ref* itemNode,
 		return NULL;
 	}
 
+	if (HidesPrivate(model)) {
+		NoteHidden(*model->NodeRef(), *model->EntryRef());
+		delete model;
+		return NULL;
+	}
+
 	// model is a symlink, cache up the symlink target or scrap
 	// everything if target is invisible
 	if (model->IsSymLink() && !CreateSymlinkPoseTarget(model)) {
@@ -6039,6 +6068,9 @@ BPoseView::EntryMoved(const BMessage* message)
 
 	const char* name;
 	if (message->FindString("name", &name) != B_OK)
+		return true;
+
+	if (HiddenMoved(itemNode, dirNode, name))
 		return true;
 
 	// handle special case of notifying a name change for a volume
@@ -6251,6 +6283,10 @@ BPoseView::AttributeChanged(const BMessage* message)
 		}
 	}
 
+	// SEN: a file that became private goes, one that is not private any more comes
+	if (attrName != NULL && strcmp(attrName, ::sen::access::kAttribute) == 0 && ApplyPrivacy(itemNode))
+		return true;
+
 	int32 index;
 	attr_info info;
 	bool typeChanged = false;
@@ -6417,7 +6453,9 @@ BPoseView::ConvertZombieToPose(Model* zombie, int32 index)
 
 	PoseInfo poseInfo;
 	ReadPoseInfo(zombie, &poseInfo);
-	if (PoseVisible(zombie, &poseInfo)) {
+	if (HidesPrivate(zombie)) {
+		NoteHidden(*zombie->NodeRef(), *zombie->EntryRef());
+	} else if (PoseVisible(zombie, &poseInfo)) {
 		// TODO: handle symlinks here
 		return CreatePose(zombie, &poseInfo);
 	}
@@ -8925,6 +8963,7 @@ BPoseView::ClearPoses()
 	ClearTypeAheadFiltering();
 
 	// clear all pose lists
+	fHiddenFiles.clear();
 	fPoseList->MakeEmpty();
 	fFilteredPoseList->MakeEmpty();
 	fMimeTypeListIsDirty = true;

@@ -368,6 +368,22 @@ public:
 	void CommitActivePose(bool saveChanges = true);
 	void OpenRepeatPicker();
 	static bool PoseVisible(const Model*, const PoseInfo*);
+
+public:
+	// SEN: private files are left out while the current context isn't private (PoseViewSen.cpp)
+	bool ShowsPrivate() const { return fShowPrivate; }
+	void SetShowPrivate(bool show);
+	int32 CountHiddenPrivate() const { return (int32)fHiddenFiles.size(); }
+	/** whether the file of @p model is not shown, as it is private */
+	bool HidesPrivate(const Model* model) const;
+	void NoteHidden(const node_ref& node, const entry_ref& ref);
+	/** @return whether the file was one of those that are not shown */
+	bool ForgetHidden(const node_ref& node);
+	void ForgetAllHidden() { fHiddenFiles.clear(); }
+	/** A file that is not shown has moved: within the folder of this view it stays hidden. @return whether it was such a file */
+	bool HiddenMoved(const node_ref& node, const node_ref& folder, const char* name);
+	/** The level of a file may have changed: shows or hides it. @return whether that was all there is to do */
+	bool ApplyPrivacy(const node_ref& node);
 	bool FrameForPose(BPose* targetPose, bool convert, BRect* poseRect);
 	bool CreateSymlinkPoseTarget(Model* symlink);
 		// used to complete a symlink pose; returns true if
@@ -896,6 +912,13 @@ protected:
 	bool fMultipleSelection : 1;
 	bool fDragEnabled : 1;
 	bool fDropEnabled : 1;
+
+	struct HiddenFile {
+		node_ref	node;
+		entry_ref	ref;
+	};
+	std::vector<HiddenFile> fHiddenFiles;	///< SEN: the private files that are not shown
+	bool fShowPrivate;
 
 private:
 	bool fMimeTypeListIsDirty : 1;

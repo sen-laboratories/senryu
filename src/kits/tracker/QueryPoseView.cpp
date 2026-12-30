@@ -229,6 +229,7 @@ BQueryPoseView::Refresh()
 	fRefFilter->SetQueryListContainer(NULL);
 
 	fCreateOldPoseList = true;
+	ForgetAllHidden();
 	AddPoses(TargetModel());
 	TargetModel()->CloseNode();
 

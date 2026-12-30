@@ -48,8 +48,12 @@ All rights reserved.
 #include <parsedate.h>
 
 #include <Alert.h>
+#include <Button.h>
+#include <Directory.h>
 #include <AppFileInfo.h>
 #include <Catalog.h>
+#include <sen/SenAccess.h>
+#include <sen/SenAttrValues.h>
 #include <sen/SenAttributes.h>
 #include <MimeType.h>
 #include <Locker.h>
@@ -62,6 +66,7 @@ All rights reserved.
 #include <NodeInfo.h>
 #include <NumberFormat.h>
 #include <Path.h>
+#include <Roster.h>
 #include <StringFormat.h>
 #include <StringForSize.h>
 #include <SupportDefs.h>
@@ -79,6 +84,7 @@ All rights reserved.
 #include "Utilities.h"
 #include "ViewState.h"
 
+#include <sen/SenMimeTypes.h>
 #include <sen/SenRecurrence.h>
 #include <sen/SenTimeAttributes.h>
 
@@ -1280,6 +1286,77 @@ AttributeBelongsToFile(Model* model, const char* attribute)
 }
 
 
+// SEN: the name of an access level (Public, Restricted, Private), as the ontology has it in the list of values that the field offers
+static std::string
+AccessName(const char* key)
+{
+	static ::sen::attrvalues::Values values;
+	static const bool loaded = ::sen::attrvalues::Load("entity", ::sen::access::kAttribute, &values);
+	return loaded ? ::sen::attrvalues::ShownText(values, key) : std::string(key);
+}
+
+
+// SEN: a level that was given to a folder can go to what is in it, too: asked, not done by itself, since a folder made public would publish what is private in it.
+// The work is that of "Set Access to..." (sen_access of sen_core), with its progress and Stop.
+struct ContentsAccess {
+	entry_ref			folder;
+	::sen::access::Level	level;
+	bool				opens;	// (less is held back than before)
+};
+
+
+static int32
+AskForContents(void* data)
+{
+	ContentsAccess* request = static_cast<ContentsAccess*>(data);
+
+	BString text(B_TRANSLATE("Set everything in \"%name\" to \"%level\", too?"));
+	text.ReplaceFirst("%name", request->folder.name);
+	text.ReplaceFirst("%level", AccessName(::sen::access::Key(request->level)).c_str());
+	if (request->opens)
+		text << "\n\n" << B_TRANSLATE("Files in it that are held back more strictly now won't be anymore.");
+
+	BAlert* alert = new BAlert("", text.String(), B_TRANSLATE("Only the folder"), B_TRANSLATE("Include contents"), NULL, B_WIDTH_AS_USUAL,
+		request->opens ? B_WARNING_ALERT : B_IDEA_ALERT);
+	alert->SetShortcut(0, B_ESCAPE);
+	// (Enter takes the side on which nothing private gets out)
+	alert->ButtonAt(request->opens ? 0 : 1)->MakeDefault(true);
+	if (alert->Go() == 1) {
+		BPath path(&request->folder);
+		const char* args[] = {"--level", ::sen::access::Key(request->level), "--recursive", path.Path()};
+		const status_t status = be_roster->Launch("application/x-vnd.sen-labs.sen-access", 4, args);
+		if (status != B_OK && status != B_ALREADY_RUNNING) {
+			BString error(B_TRANSLATE("Couldn't set the access rights of the contents: %error"));
+			error.ReplaceFirst("%error", strerror(status));
+			(new BAlert("", error.String(), B_TRANSLATE("OK"), NULL, NULL, B_WIDTH_AS_USUAL, B_STOP_ALERT))->Go(NULL);
+		}
+	}
+	delete request;
+	return 0;
+}
+
+
+static void
+OfferForContents(const Model* model, ::sen::access::Level before, ::sen::access::Level level)
+{
+	if (!model->IsDirectory())
+		return;
+	// (the things in a context are not in its folder: nothing to offer there)
+	BString type;
+	BNode node(model->EntryRef());
+	if (node.ReadAttrString(::sen::attr::kType, &type) != B_OK || type.IsEmpty())
+		type = model->MimeType();
+	BDirectory folder(model->EntryRef());
+	if (type == ::sen::mime::kContext || folder.InitCheck() != B_OK || folder.CountEntries() == 0)
+		return;
+
+	ContentsAccess* request = new ContentsAccess{*model->EntryRef(), level, level < before};
+	const thread_id thread = spawn_thread(AskForContents, "access of the contents", B_NORMAL_PRIORITY, request);
+	if (thread < 0 || resume_thread(thread) != B_OK)
+		delete request;
+}
+
+
 // The start and the end of a thing (`schema:startDate`, `schema:endDate`) keep the text of a fuzzy value beside the time; they are shown and edited through sen::timeattr (SenTimeAttributes.h),
 // as in Shoji. Other times are edited as `YYYY-MM-DD hh:mm[:ss]`; what parsedate() makes of a text it does not know (a year before 1970 or after 2037, a month alone) is wrong, so it is
 // only the way to read what people write in words (12 Nov 2026 9:30), and the result is taken only if its year is the year in the text.
@@ -1502,6 +1579,13 @@ GenericAttributeText::ReadValue(BString* outString)
 		}
 	}
 
+	if (IsAccessColumn()) {
+		const ::sen::access::Level level = fValueIsDefined ? ::sen::access::Parse(outString->String()) : ::sen::access::kPublic;
+		*outString = ::sen::access::Key(level);
+		fValueIsDefined = true;
+		return;
+	}
+
 	// no value, and the type of the file does not have the attribute: n/a (the Event Type of a calendar), not a "-" that looks as if it could be set
 	if (!fValueIsDefined && !AttributeBelongsToFile(fModel, fColumn->AttrName())) {
 		fNotApplicable = true;
@@ -1524,6 +1608,14 @@ GenericAttributeText::FitValue(BString* outString, const BPoseView* view)
 		ReadValue(&fFullValueText);
 
 	fOldWidth = fColumn->Width();
+
+	if (IsAccessColumn()) {
+		// (the value is the key that is stored; the cell shows its name, as the list does)
+		const std::string name = AccessName(fFullValueText.String());
+		fTruncatedWidth = TruncString(outString, name.c_str(), name.size(), view, fOldWidth);
+		fDirty = false;
+		return;
+	}
 
 	if (!fValueIsDefined) {
 		*outString = IsCheckbox() ? "[ ]" : "-";	// (a check box that is not checked: the control is drawn over it)
@@ -1705,6 +1797,12 @@ GenericAttributeText::Compare(WidgetAttributeText& attr, BPoseView*)
 	if (compareTo->fValueDirty)
 		compareTo->ReadValue(&compareTo->fFullValueText);
 
+	// (from public to private, not by the letters)
+	if (IsAccessColumn()) {
+		return static_cast<int>(::sen::access::Parse(fFullValueText.String()))
+			- static_cast<int>(::sen::access::Parse(compareTo->fFullValueText.String()));
+	}
+
 	// sort undefined values last, regardless of the other value
 	if (!fValueIsDefined)
 		return compareTo->fValueIsDefined ? 1 : 0;
@@ -1794,6 +1892,39 @@ GenericAttributeText::CommitEditedText(BTextView* textView)
 		// no change
 		return false;
 
+	if (IsAccessColumn()) {
+		// only the three levels; public is the file without the attribute (as "Set Access to..." leaves it)
+		const ::sen::access::Level level = ::sen::access::Parse(text);
+		if (strcasecmp(text, ::sen::access::Key(level)) != 0)
+			return false;
+		const ::sen::access::Level before = ::sen::access::Parse(fFullValueText.String());
+		if (level == ::sen::access::kPublic) {
+			BNode node(fModel->EntryRef());
+			const status_t removed = node.RemoveAttr(::sen::access::kAttribute);
+			if (removed != B_OK && removed != B_ENTRY_NOT_FOUND) {
+				// (not dropped without a word: the file is still held back)
+				BString error(B_TRANSLATE("Couldn't change the access rights of \"%name\": %error"));
+				error.ReplaceFirst("%name", fModel->Name());
+				error.ReplaceFirst("%error", strerror(removed));
+				(new BAlert("", error.String(), B_TRANSLATE("OK"), NULL, NULL, B_WIDTH_AS_USUAL, B_STOP_ALERT))->Go(NULL);
+				return false;
+			}
+			// (the text of the field is gone with the edit: keep the key)
+			fFullValueText = ::sen::access::Key(level);
+			fDirty = true;
+			fValueDirty = true;
+			OfferForContents(fModel, before, level);
+			return true;
+		}
+		if (!CommitEditedTextFlavor(textView))
+			return false;
+		fFullValueText = ::sen::access::Key(level);
+		fDirty = true;
+		fValueDirty = true;
+		OfferForContents(fModel, before, level);
+		return true;
+	}
+
 	if (!CommitEditedTextFlavor(textView))
 		return false;
 
@@ -1811,6 +1942,13 @@ bool
 GenericAttributeText::IsEditable() const
 {
 	return !fNotApplicable && StringAttributeText::IsEditable();
+}
+
+
+bool
+GenericAttributeText::IsAccessColumn() const
+{
+	return fColumn->AttrType() == B_STRING_TYPE && strcmp(fColumn->AttrName(), ::sen::access::kAttribute) == 0;
 }
 
 

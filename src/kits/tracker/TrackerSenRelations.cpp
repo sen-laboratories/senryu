@@ -2369,6 +2369,8 @@ TrackerSenRelations::MaterializeAll(const entry_ref& sourceRef, const char* view
 		askType.AddRef(sen::key::kSourceRef, &sourceRef);
 		askType.AddString(sen::key::kRelationType, relationType);
 		askType.AddBool(sen::key::kIdToRefMap, true);
+		// (the folders of all the relations are filled: nothing is asked for one of them, and nothing private is looked up)
+		askType.AddBool(sen::key::kNoQuestion, true);
 		BMessage reply;
 		if (server.SendMessage(&askType, &reply, 5000000, 5000000) != B_OK || reply.GetInt32(sen::key::kResult, B_ERROR) != B_OK)
 			continue;
@@ -2730,7 +2732,11 @@ TrackerSenRelations::FetchInto(const entry_ref& sourceRef, const char* viewId, c
 			// the one file that stays: it says in the folder itself that the relations could not be resolved (a time out of a web service, no answer), with the icon of a broken link, so that
 			// the message is not one that is easy to miss or one that blocks the window
 			BFile failed;
-			if (folder.CreateFile((BString(kFailedPrefix) << " (" << strerror(result) << ")").String(), &failed, true) == B_OK)
+			// (not looked up, as the user did not allow it: that is no failure of a service)
+			BString why(strerror(result));
+			if (reply.GetBool(sen::key::kHeldBack, false))
+				why = "not looked up, restricted or private";
+			if (folder.CreateFile((BString(kFailedPrefix) << " (" << why << ")").String(), &failed, true) == B_OK)
 				BNodeInfo(&failed).SetType(B_LINK_MIMETYPE);
 		}
 		RelationFolders::Instance().FetchFinished(folderNode);

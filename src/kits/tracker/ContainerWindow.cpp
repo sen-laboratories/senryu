@@ -96,6 +96,7 @@ All rights reserved.
 #include "SelectionWindow.h"
 #include <set>
 #include <sen/Sen.h>
+#include <sen/SenAccess.h>
 #include <sen/SenContexts.h>
 #include <sen/SenLookup.h>
 #include "Shortcuts.h"
@@ -1878,6 +1879,10 @@ BContainerWindow::AddWindowMenu(BMenu* menu)
 	menu->AddItem(Shortcuts()->CloseAllInWorkspaceItem());
 	menu->AddSeparatorItem();
 
+	item = new BMenuItem(B_TRANSLATE("Show private files"), new BMessage(kShowPrivateFiles));
+	item->SetTarget(PoseView());
+	menu->AddItem(item);
+
 	item = new BMenuItem(B_TRANSLATE("Preferences" B_UTF8_ELLIPSIS),
 		new BMessage(kShowSettingsWindow), ',');
 	item->SetTarget(be_app);
@@ -3216,6 +3221,10 @@ BContainerWindow::AddWindowContextMenu(BMenu* menu)
 
 	if (PoseView()->IsDesktopView()) {
 		AddIconSizeMenu(menu);
+		// (the Desktop has no menu bar)
+		BMenuItem* item = new BMenuItem(B_TRANSLATE("Show private files"), new BMessage(kShowPrivateFiles));
+		item->SetTarget(PoseView());
+		menu->AddItem(item);
 		menu->AddSeparatorItem();
 	}
 
@@ -3591,6 +3600,7 @@ BContainerWindow::UpdateWindowMenuOrWindowContextMenu(BMenu* menu, MenuContext c
 	MarkNamedMenuItem(menu, kIconMode, viewMode == kIconMode);
 	MarkNamedMenuItem(menu, kListMode, viewMode == kListMode);
 	MarkNamedMenuItem(menu, kMiniIconMode, viewMode == kMiniIconMode);
+	MarkNamedMenuItem(menu, kShowPrivateFiles, PoseView()->ShowsPrivate());
 }
 
 
@@ -3912,6 +3922,10 @@ BContainerWindow::NewAttributesMenu(BMenu* menu)
 	menu->AddItem(NewAttributeMenuItem(B_TRANSLATE("Permissions"),
 		kAttrStatMode, B_STRING_TYPE, 80, B_ALIGN_LEFT, false, true));
 
+	// SEN: any file can have an access level
+	menu->AddItem(NewAttributeMenuItem(B_TRANSLATE("Access Rights"),
+		sen::access::kAttribute, B_STRING_TYPE, 80, B_ALIGN_LEFT, true, false));
+
 	MarkAttributesMenu(menu);
 }
 
@@ -4031,6 +4045,10 @@ BContainerWindow::AddMimeMenu(const BMimeType& mimeType, bool isSuperType,
 			|| attrInfo.FindBool("attr:editable", index, &editable) != B_OK
 			|| attrInfo.FindInt32("attr:width", index, &width) != B_OK
 			|| attrInfo.FindInt32("attr:alignment", index, &align) != B_OK)
+			continue;
+
+		// SEN: the access rights are offered once, for every file (NewAttributesMenu)
+		if (strcmp(attrName, sen::access::kAttribute) == 0)
 			continue;
 
 		BString displayAs;
